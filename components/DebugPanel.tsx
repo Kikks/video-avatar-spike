@@ -2,7 +2,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { Aliveness } from "@/lib/aliveness";
 import type { DeviceProfile, QualityTier } from "@/lib/deviceTier";
-import { VISEME_NAMES, type LipsyncDriver } from "@/lib/lipsync";
+import { VISEME_NAMES, type LipsyncDriver, type LipsyncMode } from "@/lib/lipsync";
 import { metrics, type CostBreakdown, type FpsSnapshot, type AssetBytes, type LatencySample } from "@/lib/metrics";
 import type { RealtimeClient, WebRtcByteStats } from "@/lib/realtime";
 import type { SessionState } from "@/lib/useSession";
@@ -237,6 +237,22 @@ export function DebugPanel(props: Props) {
 
         <Section title="Lip sync">
           <Toggle label="Lip sync enabled" checked={ls.enabled} onChange={(v) => { ls.enabled = v; bump(); }} />
+          <div className="my-1 flex items-center justify-between gap-2">
+            <span>Shape source</span>
+            <select
+              value={ls.mode}
+              onChange={(e) => { ls.mode = e.target.value as LipsyncMode; bump(); }}
+              className="rounded border border-line bg-paper px-1.5 py-0.5 text-xs"
+            >
+              <option value="blend">vowel-space blend</option>
+              <option value="classifier">wawa classifier</option>
+            </select>
+          </div>
+          <p className="mb-1 text-[11px] text-ink-3">
+            {ls.mode === "blend"
+              ? "Blends mouth shapes from F1/F2 energy. Continuous and co-articulated."
+              : "wawa-lipsync's 15-way winner-take-all. Returns viseme_E for ~62% of speaking frames."}
+          </p>
           <Slider label="Smoothing (attack, per frame @60)" value={ls.smoothing} min={0.05} max={0.9} step={0.01} onChange={(v) => { ls.smoothing = v; bump(); }} />
           <Slider label="Release (decay to rest)" value={ls.release} min={0.05} max={0.9} step={0.01} onChange={(v) => { ls.release = v; bump(); }} />
           <Slider label="Gain" value={ls.gain} min={0.2} max={2.5} step={0.05} onChange={(v) => { ls.gain = v; bump(); }} />

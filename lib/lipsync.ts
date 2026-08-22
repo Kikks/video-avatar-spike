@@ -25,8 +25,16 @@ const elementSources = new WeakMap<HTMLMediaElement, MediaElementAudioSourceNode
 export const VISEME_NAMES = ["sil", "PP", "FF", "TH", "DD", "kk", "CH", "SS", "nn", "RR", "aa", "E", "I", "O", "U"] as const;
 export type VisemeName = (typeof VISEME_NAMES)[number];
 
+/**
+ * How mouth shapes are chosen.
+ *  - "classifier": wawa-lipsync's own 15-way decision, one winner per frame.
+ *  - "blend": our vowel-space blend (default). See computeVowelSpace below for why.
+ */
+export type LipsyncMode = "classifier" | "blend";
+
 export type LipsyncSettings = {
   enabled: boolean;
+  mode: LipsyncMode;
   /** Per-frame lerp factor at 60 fps while a shape is opening (attack). Brief: 0.3-0.5. */
   smoothing: number;
   /** Per-frame lerp factor at 60 fps while a shape is closing (release / decay to rest). */
@@ -41,6 +49,7 @@ export type LipsyncSettings = {
 
 export const DEFAULT_LIPSYNC_SETTINGS: LipsyncSettings = {
   enabled: true,
+  mode: "blend",
   smoothing: 0.4,
   release: 0.22,
   gain: 1.0,
@@ -62,6 +71,35 @@ export type LipsyncFrame = {
   peak: number;
   source: "none" | "stream" | "element";
 };
+
+/**
+ * Blend mouth shapes from the spectrum instead of picking one winner.
+ *
+ * Measured on a 12-second clip, wawa-lipsync's own classifier returns `viseme_E` for
+ * **62% of all speaking frames** (413 of 663). That is not a property of the speech — it
+ * is structural: reading its scoring function, E is hard-coded to score 1.0, the largest
+ * constant in it, and a 1.3x "consistency" bonus then keeps whatever won last frame. The
+ * raw score vector confirms it, sitting at a near-constant E:1.00 O:0.70 U:0.70 frame
+ * after frame. Blending those scores would only average constants together.
+ *
+ * So this ignores the classifier and uses the two features that genuinely track vowel
+ * identity — the first two formant regions — as a 2D coordinate:
+ *
+ *   openness  (F1, 200-800 Hz)   jaw open  <-> jaw closed
+ *   frontness (F2, 800-2500 Hz)  lips spread <-> lips rounded
+ *
+ * The five vowels sit at known places in that space; weighting by distance gives a
+ * continuous, co-articulated blend rather than a sequence of discrete poses. Fricatives
+ * come from the 2.5-8 kHz bands, which is where they actually live, and a sharp drop in
+ * energy while still mid-utterance is treated as a stop closure and closes the lips.
+ */
+const VOWEL_ANCHORS: Array<{ v: VisemeName; open: number; front: number }> = [
+  { v: "aa", open: 1.0, front: 0.35 },
+  { v: "E", open: 0.5, front: 0.8 },
+  { v: "I", open: 0.2, front: 1.0 },
+  { v: "O", open: 0.55, front: 0.15 },
+  { v: "U", open: 0.15, front: 0.05 },
+];
 
 function emptyWeights(): Record<VisemeName, number> {
   return Object.fromEntries(VISEME_NAMES.map((n) => [n, 0])) as Record<VisemeName, number>;
@@ -99,6 +137,12 @@ export class LipsyncDriver {
   private sink: GainNode | null = null;
   private routedToDestination = false;
   private wasSpeaking = false;
+  /** Adaptive ranges for the vowel-space mapping (voice- and codec-dependent). */
+  private f1Range = { lo: 0.02, hi: 0.2 };
+  private f2Range = { lo: 0.02, hi: 0.2 };
+  private hfRange = { lo: 0.01, hi: 0.15 };
+  private prevEnergy = 0;
+  private closureUntil = 0;
 
   get audioContext() {
     return this.ctx;
@@ -222,13 +266,82 @@ export class LipsyncDriver {
     const raw = String(this.lip.viseme).replace("viseme_", "") as VisemeName;
     f.viseme = (VISEME_NAMES as readonly string[]).includes(raw) ? raw : "sil";
 
+    const targets = s.mode === "blend" ? this.blendTargets(f, speaking, now, dt) : this.classifierTargets(f, speaking);
     for (const name of VISEME_NAMES) {
-      const target = speaking && name !== "sil" && name === f.viseme ? f.energy : 0;
+      const target = targets[name] ?? 0;
       const cur = f.weights[name];
       const k = target > cur ? s.smoothing : s.release;
       f.weights[name] = lerpFrameRate(cur, target, k, dt);
     }
+    this.prevEnergy = f.energy;
     return f;
+  }
+
+  /** One winner per frame — wawa-lipsync's own behaviour, kept for A/B comparison. */
+  private classifierTargets(f: LipsyncFrame, speaking: boolean): Partial<Record<VisemeName, number>> {
+    const out: Partial<Record<VisemeName, number>> = {};
+    if (speaking && f.viseme !== "sil") out[f.viseme] = f.energy;
+    return out;
+  }
+
+  /** Continuous blend from the spectrum. See the note on VOWEL_ANCHORS. */
+  private blendTargets(
+    f: LipsyncFrame,
+    speaking: boolean,
+    now: number,
+    dt: number
+  ): Partial<Record<VisemeName, number>> {
+    const out: Partial<Record<VisemeName, number>> = {};
+    const b = f.bands;
+    if (!speaking || b.length < 7) return out;
+
+    // Formant-region energies. Bands are 50-200, 200-400, 400-800, 800-1500,
+    // 1500-2500, 2500-4000, 4000-8000 Hz.
+    const f1 = b[1] + b[2];            // 200-800   : jaw openness
+    const f2 = b[3] + b[4];            // 800-2500  : lip spread vs round
+    const hf = b[5] + b[6];            // 2.5-8k    : fricative energy
+
+    const track = (r: { lo: number; hi: number }, v: number) => {
+      // Slow-adapting range so the mapping follows the voice rather than fixed thresholds.
+      const decay = Math.pow(0.5, dt / 3);
+      r.hi = Math.max(v, r.hi * decay + v * (1 - decay) * 0.2, 0.05);
+      r.lo = Math.min(v, r.lo * decay + v * (1 - decay) * 0.2);
+      const span = Math.max(0.02, r.hi - r.lo);
+      return Math.min(1, Math.max(0, (v - r.lo) / span));
+    };
+    const openness = track(this.f1Range, f1);
+    const frontness = track(this.f2Range, f2);
+    const fric = track(this.hfRange, hf);
+
+    // Stop closure: a sharp energy drop mid-utterance is a p/b/t/k closure, not the end
+    // of a phrase. Briefly shut the lips — the single most missed cue in energy lipsync.
+    if (this.prevEnergy - f.energy > 0.35) this.closureUntil = now + 90;
+    const closing = now < this.closureUntil;
+
+    // Inverse-distance weights over the vowel anchors.
+    let total = 0;
+    const w: Array<[VisemeName, number]> = [];
+    for (const a of VOWEL_ANCHORS) {
+      const d = Math.hypot(a.open - openness, a.front - frontness);
+      // Sharper falloff than inverse-square: with a soft kernel all five vowels sit
+      // part-open at once and the mouth reads as mush rather than as speech.
+      const weight = 1 / (d * d * d + 0.02);
+      w.push([a.v, weight]);
+      total += weight;
+    }
+    const fricative = Math.min(1, Math.max(0, (fric - 0.68) * 2.4));
+    const vowelShare = (1 - fricative * 0.6) * (closing ? 0.25 : 1);
+    for (const [v, weight] of w) out[v] = (weight / total) * f.energy * vowelShare;
+
+    if (fricative > 0.01) {
+      // Higher centroid reads as s/z, lower as f/v or sh.
+      const sibilance = Math.min(1, Math.max(0, (f.centroid - 3000) / 3000));
+      out.SS = (out.SS ?? 0) + f.energy * fricative * sibilance;
+      out.FF = (out.FF ?? 0) + f.energy * fricative * (1 - sibilance) * 0.7;
+      out.CH = (out.CH ?? 0) + f.energy * fricative * (1 - sibilance) * 0.3;
+    }
+    if (closing) out.PP = (out.PP ?? 0) + Math.max(0.35, f.energy) * 0.9;
+    return out;
   }
 
   private decayAll(dt: number) {

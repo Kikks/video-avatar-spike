@@ -20,6 +20,9 @@ const eslintConfig = defineConfig([
     "out/**",
     "build/**",
     "next-env.d.ts",
+    // Standalone Node CLI scripts for the asset pipeline — CommonJS on purpose,
+    // run directly with node, never bundled into the app.
+    "tools/**",
   ]),
 ]);
 
