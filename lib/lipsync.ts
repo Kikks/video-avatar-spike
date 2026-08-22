@@ -1,0 +1,284 @@
+/**
+ * Energy-based lip sync.
+ *
+ * Pipeline: remote MediaStream -> AudioContext.createMediaStreamSource
+ *           -> wawa-lipsync's AnalyserNode (frequency-band features + a discrete viseme)
+ *           -> our smoothing / gain / rest-pose logic
+ *           -> canonical ARKit (or Oculus) morph values.
+ *
+ * Note on wawa-lipsync: its `connectAudio()` only accepts an HTMLMediaElement that
+ * has a `src` (it calls createMediaElementSource and also wires the analyser to the
+ * speakers). A WebRTC remote stream lives in `srcObject`, so we bypass connectAudio
+ * and connect our own MediaStreamAudioSourceNode into the library's analyser. The
+ * analyser is routed to the destination through a zero-gain node purely so the
+ * graph keeps pulling samples; it is inaudible. Playback stays on the <audio> element.
+ */
+import { Lipsync } from "wawa-lipsync";
+import type { ArkitShape } from "./morphs";
+
+export const VISEME_NAMES = ["sil", "PP", "FF", "TH", "DD", "kk", "CH", "SS", "nn", "RR", "aa", "E", "I", "O", "U"] as const;
+export type VisemeName = (typeof VISEME_NAMES)[number];
+
+export type LipsyncSettings = {
+  enabled: boolean;
+  /** Per-frame lerp factor at 60 fps while a shape is opening (attack). Brief: 0.3-0.5. */
+  smoothing: number;
+  /** Per-frame lerp factor at 60 fps while a shape is closing (release / decay to rest). */
+  release: number;
+  /** Overall mouth gain. */
+  gain: number;
+  /** wawa "volume" below this counts as silence (0..1 scale). */
+  threshold: number;
+  /** How much the jaw follows the raw amplitude envelope on top of the viseme recipe. */
+  jawFromEnergy: number;
+};
+
+export const DEFAULT_LIPSYNC_SETTINGS: LipsyncSettings = {
+  enabled: true,
+  smoothing: 0.4,
+  release: 0.22,
+  gain: 1.0,
+  threshold: 0.035,
+  jawFromEnergy: 0.35,
+};
+
+export type LipsyncFrame = {
+  viseme: VisemeName;
+  /** 0..1 normalised speech energy after gating and gain. */
+  energy: number;
+  volume: number;
+  centroid: number;
+  bands: number[];
+  /** Smoothed per-viseme weights, 0..1. */
+  weights: Record<VisemeName, number>;
+  speaking: boolean;
+  lastAudioAt: number;
+  peak: number;
+  source: "none" | "stream" | "element";
+};
+
+function emptyWeights(): Record<VisemeName, number> {
+  return Object.fromEntries(VISEME_NAMES.map((n) => [n, 0])) as Record<VisemeName, number>;
+}
+
+/** Frame-rate independent lerp: k is the per-frame factor at 60 fps. */
+export function lerpFrameRate(current: number, target: number, k60: number, dt: number): number {
+  const alpha = 1 - Math.pow(1 - Math.min(0.999, Math.max(0, k60)), dt * 60);
+  return current + (target - current) * alpha;
+}
+
+const clamp01 = (v: number) => (v < 0 ? 0 : v > 1 ? 1 : v);
+
+export class LipsyncDriver {
+  readonly frame: LipsyncFrame = {
+    viseme: "sil",
+    energy: 0,
+    volume: 0,
+    centroid: 0,
+    bands: [],
+    weights: emptyWeights(),
+    speaking: false,
+    lastAudioAt: 0,
+    peak: 0.15,
+    source: "none",
+  };
+  settings: LipsyncSettings = { ...DEFAULT_LIPSYNC_SETTINGS };
+  /** Fires when energy crosses the speaking threshold after silence. Used for latency metrics. */
+  onAudible: ((at: number) => void) | null = null;
+
+  private lip: Lipsync | null = null;
+  private ctx: AudioContext | null = null;
+  private analyser: AnalyserNode | null = null;
+  private sourceNode: AudioNode | null = null;
+  private sink: GainNode | null = null;
+  private elementSources = new WeakMap<HTMLMediaElement, MediaElementAudioSourceNode>();
+  private wasSpeaking = false;
+
+  get audioContext() {
+    return this.ctx;
+  }
+
+  /** Create the AudioContext. Call from a user gesture (Start click). */
+  ensure(): boolean {
+    if (this.lip) {
+      void this.ctx?.resume();
+      return true;
+    }
+    if (typeof window === "undefined") return false;
+    const lip = new Lipsync({ fftSize: 2048, historySize: 8 });
+    // `audioContext` / `analyser` are TypeScript-private but plain JS properties.
+    const inner = lip as unknown as { audioContext: AudioContext; analyser: AnalyserNode };
+    this.ctx = inner.audioContext;
+    this.analyser = inner.analyser;
+    // The analyser's own temporal smoothing; lower = snappier, more jitter.
+    this.analyser.smoothingTimeConstant = 0.55;
+    this.sink = this.ctx.createGain();
+    this.sink.gain.value = 0;
+    this.analyser.connect(this.sink);
+    this.sink.connect(this.ctx.destination);
+    this.lip = lip;
+    void this.ctx.resume();
+    return true;
+  }
+
+  /** Tap a MediaStream (the WebRTC remote track). Playback is NOT routed through here. */
+  attachStream(stream: MediaStream) {
+    if (!this.ensure()) return;
+    this.detachSource();
+    const src = this.ctx!.createMediaStreamSource(stream);
+    src.connect(this.analyser!);
+    this.sourceNode = src;
+    this.frame.source = "stream";
+    this.resetState();
+  }
+
+  /**
+   * Tap an <audio>/<video> element (local test clips). Once an element is captured by
+   * createMediaElementSource its sound only flows through the graph, so we also connect
+   * it to the destination to keep it audible.
+   */
+  attachElement(el: HTMLMediaElement) {
+    if (!this.ensure()) return;
+    this.detachSource();
+    let src = this.elementSources.get(el);
+    if (!src) {
+      src = this.ctx!.createMediaElementSource(el);
+      this.elementSources.set(el, src);
+    }
+    src.connect(this.analyser!);
+    src.connect(this.ctx!.destination);
+    this.sourceNode = src;
+    this.frame.source = "element";
+    this.resetState();
+  }
+
+  detachSource() {
+    try {
+      this.sourceNode?.disconnect();
+    } catch {
+      /* already disconnected */
+    }
+    this.sourceNode = null;
+    this.frame.source = "none";
+  }
+
+  /** Call once per rendered frame. */
+  update(dt: number, now: number = performance.now()): LipsyncFrame {
+    const f = this.frame;
+    const s = this.settings;
+    if (!this.lip || !s.enabled || f.source === "none") {
+      this.decayAll(dt);
+      return f;
+    }
+    this.lip.processAudio();
+    const feat = this.lip.features;
+    const volume = feat?.volume ?? 0;
+    f.volume = volume;
+    f.centroid = feat?.centroid ?? 0;
+    f.bands = feat?.bands ?? [];
+
+    // Adaptive gain: track the recent peak (half-life ~4 s) so a quiet voice still
+    // opens the mouth and a loud one does not pin it open.
+    f.peak = Math.max(0.12, f.peak * Math.pow(0.5, dt / 4), volume);
+    const normalised = clamp01((volume - s.threshold) / Math.max(0.02, f.peak - s.threshold));
+    f.energy = clamp01(normalised * s.gain);
+
+    const speaking = f.energy > 0.03;
+    if (speaking) {
+      f.lastAudioAt = now;
+      if (!this.wasSpeaking) this.onAudible?.(now);
+    }
+    this.wasSpeaking = speaking;
+    f.speaking = speaking;
+
+    const raw = String(this.lip.viseme).replace("viseme_", "") as VisemeName;
+    f.viseme = (VISEME_NAMES as readonly string[]).includes(raw) ? raw : "sil";
+
+    for (const name of VISEME_NAMES) {
+      const target = speaking && name !== "sil" && name === f.viseme ? f.energy : 0;
+      const cur = f.weights[name];
+      const k = target > cur ? s.smoothing : s.release;
+      f.weights[name] = lerpFrameRate(cur, target, k, dt);
+    }
+    return f;
+  }
+
+  private decayAll(dt: number) {
+    const f = this.frame;
+    for (const name of VISEME_NAMES) f.weights[name] = lerpFrameRate(f.weights[name], 0, this.settings.release, dt);
+    f.energy = lerpFrameRate(f.energy, 0, this.settings.release, dt);
+    f.speaking = false;
+    f.viseme = "sil";
+    this.wasSpeaking = false;
+  }
+
+  private resetState() {
+    const f = this.frame;
+    for (const name of VISEME_NAMES) f.weights[name] = 0;
+    f.energy = 0;
+    f.speaking = false;
+    f.peak = 0.15;
+    this.wasSpeaking = false;
+  }
+
+  dispose() {
+    this.detachSource();
+    try {
+      this.sink?.disconnect();
+    } catch {}
+    void this.ctx?.close().catch(() => {});
+    this.lip = null;
+    this.ctx = null;
+    this.analyser = null;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Viseme -> ARKit recipes. Each recipe is the mouth shape at full intensity.
+// Scaled by the smoothed weight, then summed. Tuned by eye on facecap.glb.
+// ---------------------------------------------------------------------------
+export const ARKIT_VISEME_RECIPES: Record<VisemeName, Partial<Record<ArkitShape, number>>> = {
+  sil: {},
+  PP: { mouthPressLeft: 0.55, mouthPressRight: 0.55, mouthClose: 0.35, jawOpen: 0.05 },
+  FF: { mouthRollLower: 0.5, mouthPressLeft: 0.2, mouthPressRight: 0.2, jawOpen: 0.1, mouthLowerDownLeft: 0.1, mouthLowerDownRight: 0.1 },
+  TH: { tongueOut: 0.35, jawOpen: 0.2, mouthStretchLeft: 0.1, mouthStretchRight: 0.1 },
+  DD: { jawOpen: 0.22, mouthShrugUpper: 0.15, mouthStretchLeft: 0.1, mouthStretchRight: 0.1 },
+  kk: { jawOpen: 0.3, mouthStretchLeft: 0.12, mouthStretchRight: 0.12 },
+  CH: { mouthFunnel: 0.45, mouthPucker: 0.2, jawOpen: 0.15, mouthShrugUpper: 0.1 },
+  SS: { mouthStretchLeft: 0.3, mouthStretchRight: 0.3, mouthSmileLeft: 0.12, mouthSmileRight: 0.12, jawOpen: 0.08 },
+  nn: { jawOpen: 0.18, mouthPressLeft: 0.12, mouthPressRight: 0.12 },
+  RR: { mouthFunnel: 0.35, mouthPucker: 0.35, jawOpen: 0.15 },
+  aa: { jawOpen: 0.75, mouthStretchLeft: 0.1, mouthStretchRight: 0.1, mouthLowerDownLeft: 0.15, mouthLowerDownRight: 0.15 },
+  E: { jawOpen: 0.35, mouthSmileLeft: 0.3, mouthSmileRight: 0.3, mouthStretchLeft: 0.2, mouthStretchRight: 0.2, mouthUpperUpLeft: 0.1, mouthUpperUpRight: 0.1 },
+  I: { jawOpen: 0.15, mouthSmileLeft: 0.5, mouthSmileRight: 0.5, mouthStretchLeft: 0.25, mouthStretchRight: 0.25 },
+  O: { jawOpen: 0.45, mouthFunnel: 0.6, mouthPucker: 0.3 },
+  U: { jawOpen: 0.15, mouthPucker: 0.8, mouthFunnel: 0.4 },
+};
+
+/** Combine smoothed viseme weights (+ raw energy) into canonical ARKit values. */
+export function visemesToArkit(
+  weights: Record<VisemeName, number>,
+  energy: number,
+  jawFromEnergy: number,
+  out: Record<string, number> = {}
+): Record<string, number> {
+  for (const name of VISEME_NAMES) {
+    const w = weights[name];
+    if (w <= 0.001) continue;
+    const recipe = ARKIT_VISEME_RECIPES[name];
+    for (const shape in recipe) {
+      const v = recipe[shape as ArkitShape]!;
+      out[shape] = (out[shape] ?? 0) + v * w;
+    }
+  }
+  // The amplitude envelope is the most reliable signal we have; let the jaw follow
+  // it regardless of which viseme won. This is what sells "in time with the voice".
+  out.jawOpen = (out.jawOpen ?? 0) + energy * jawFromEnergy;
+  return out;
+}
+
+/** Oculus/RPM models: drive viseme_* targets directly. */
+export function visemesToOculus(weights: Record<VisemeName, number>, out: Record<string, number> = {}): Record<string, number> {
+  for (const name of VISEME_NAMES) out[`viseme_${name}`] = weights[name];
+  return out;
+}
