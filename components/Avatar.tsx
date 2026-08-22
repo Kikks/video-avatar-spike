@@ -97,14 +97,21 @@ function buildRig(scene: THREE.Group): Rig {
   scene.position.set(-(box.min.x + size.x / 2) * scale, NECK_BASE_Y - box.min.y * scale, -(box.min.z + size.z / 2) * scale);
 
   // Materials: skin on the head, a separate glossy material on the eyes for catchlights.
+  //
+  // Always clone from the PRISTINE material stashed on first visit. buildRig runs more
+  // than once for the same cached glTF (React StrictMode in dev, and any remount), and
+  // cloning "whatever is on the mesh now" would clone an already-modified clone each
+  // time: the tint compounds and every pass leaks another GPU material.
   let skinMaterial: THREE.MeshStandardMaterial | null = null;
   let eyeMaterial: THREE.MeshStandardMaterial | null = null;
   const headMesh = head as THREE.Mesh | null;
   if (headMesh) {
-    const m = headMesh.material as THREE.Material;
-    skinMaterial = (m as THREE.MeshStandardMaterial).isMeshStandardMaterial
-      ? ((m as THREE.MeshStandardMaterial).clone() as THREE.MeshStandardMaterial)
+    const pristine = (headMesh.userData.pristineMaterial ??= headMesh.material) as THREE.Material;
+    const std = pristine as THREE.MeshStandardMaterial;
+    skinMaterial = std.isMeshStandardMaterial
+      ? (std.clone() as THREE.MeshStandardMaterial)
       : new THREE.MeshStandardMaterial({ color: "#d9b09a" });
+    if (headMesh.material !== pristine) (headMesh.material as THREE.Material).dispose();
     headMesh.material = skinMaterial;
     headMesh.castShadow = true;
     headMesh.receiveShadow = true;
@@ -113,13 +120,18 @@ function buildRig(scene: THREE.Group): Rig {
     node.traverse((o) => {
       if ((o as THREE.Mesh).isMesh) {
         const mesh = o as THREE.Mesh;
+        const pristine = (mesh.userData.pristineMaterial ??= mesh.material) as THREE.MeshStandardMaterial;
         if (!eyeMaterial) {
-          const src = mesh.material as THREE.MeshStandardMaterial;
-          eyeMaterial = src.isMeshStandardMaterial ? (src.clone() as THREE.MeshStandardMaterial) : new THREE.MeshStandardMaterial();
+          eyeMaterial = pristine.isMeshStandardMaterial
+            ? (pristine.clone() as THREE.MeshStandardMaterial)
+            : new THREE.MeshStandardMaterial();
+          // Low roughness so the environment leaves a visible catchlight. Dead eyes
+          // are the single fastest way to make a character read as a corpse.
           eyeMaterial.roughness = 0.12;
           eyeMaterial.metalness = 0;
           eyeMaterial.envMapIntensity = 1.4;
         }
+        if (mesh.material !== pristine && mesh.material !== eyeMaterial) (mesh.material as THREE.Material).dispose();
         mesh.material = eyeMaterial;
       }
     });
@@ -128,11 +140,12 @@ function buildRig(scene: THREE.Group): Rig {
     (teeth as THREE.Object3D).traverse((o) => {
       if ((o as THREE.Mesh).isMesh) {
         const mesh = o as THREE.Mesh;
-        const src = mesh.material as THREE.MeshStandardMaterial;
-        if (src.isMeshStandardMaterial && skinMaterial) {
-          const tm = src.clone();
+        const pristine = (mesh.userData.pristineMaterial ??= mesh.material) as THREE.MeshStandardMaterial;
+        if (pristine.isMeshStandardMaterial) {
+          const tm = pristine.clone();
           tm.roughness = 0.35;
           tm.metalness = 0;
+          if (mesh.material !== pristine) (mesh.material as THREE.Material).dispose();
           mesh.material = tm;
         }
       }
@@ -194,8 +207,13 @@ export function Avatar({ lipsync, aliveness, materialStyle, tierSettings, onLoad
   // Material look. "Textured" keeps the scan albedo with a realistic skin response;
   // "stylised" flattens it toward a matte, warmer, clay-like read (less uncanny).
   useEffect(() => {
-    const skin = rig.skinMaterial;
-    if (!skin) return;
+    // Read the material off the MESH, not off rig.skinMaterial. buildRig runs inside
+    // useMemo, and React is free to run it twice and keep only one result (StrictMode
+    // does exactly that in dev). The mesh always carries the material that is actually
+    // rendered; the rig object we captured may be from the discarded pass, which is why
+    // dev rendered an untinted grey head while production rendered the tinted one.
+    const skin = (rig.head?.material as THREE.MeshStandardMaterial | undefined) ?? rig.skinMaterial;
+    if (!skin || !skin.isMeshStandardMaterial) return;
     skin.metalness = 0;
     if (materialStyle === "textured") {
       // The scan albedo as shipped: a neutral grey "clay" sculpt.
