@@ -97,6 +97,13 @@ export const AVATARS: AvatarDef[] = [
     note: "15 authored Oculus visemes + ARKit 52. Best sync of the set. Licence: CC BY-NC 4.0 — NON-COMMERCIAL, spike only.",
   },
   {
+    id: "rocketbox-f01",
+    label: "Microsoft RocketBox — MIT",
+    url: "/avatars/rocketbox-f01.glb",
+    hasBody: true,
+    note: "15 Oculus visemes + ARKit 52 + 48 FACS units. 559 KB. Licence: MIT — usable commercially, 40 diverse adults available.",
+  },
+  {
     id: "vroid-anime",
     label: "VRoid — anime, exaggerated mouths",
     url: "/avatars/vroid-anime.glb",

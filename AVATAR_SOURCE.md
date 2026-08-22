@@ -1,14 +1,15 @@
 # Avatar assets
 
-Four models ship in `public/avatars/`, switchable live from the debug panel (press `` ` ``
+Five models ship in `public/avatars/`, switchable live from the debug panel (press `` ` ``
 → *Avatar asset* → *Model*). They exist so you can judge lip sync by eye against the same
 audio, which is the only way this question gets settled.
 
 | Model | Visemes | Size (gzip) | Tris | Licence | Verdict |
 |---|---|---|---|---|---|
-| **Ready Player Me** `rpm-brunette.glb` | **15 authored** + ARKit 52 | 945 KB (689 KB) | 13.3k | **CC BY-NC 4.0** | Best sync. Non-commercial — spike only. |
+| **Microsoft RocketBox** `rocketbox-f01.glb` | **15** + ARKit 52 + 48 FACS | 996 KB (599 KB) | 8.7k | **MIT** | **Best option.** Commercially usable, 40 diverse adults, authored rig. Needs a custom conversion — see `tools/rocketbox/`. |
+| **Ready Player Me** `rpm-brunette.glb` | **15 authored** + ARKit 52 | 945 KB (689 KB) | 13.3k | CC BY-NC 4.0 | Great sync, but **non-commercial** — spike only. |
 | **VRoid** `vroid-anime.glb` | 5 vowels, hugely exaggerated | 1.9 MB (0.9 MB) | 40.8k | VRoid terms, not CC0 | Most *readable* mouth. Anime styling. |
-| **MPFB / MakeHuman** `mpfb-cc0.glb` | 14 + ARKit 52 | 3.0 MB (1.9 MB) | 83.7k | **CC0 / CC-BY** | Only commercially clean option here. Heaviest. |
+| **MPFB / MakeHuman** `mpfb-cc0.glb` | 14 + ARKit 52 | 3.0 MB (1.9 MB) | 83.7k | CC0 / CC-BY | Clean licence, but heaviest by far. |
 | **Face Cap scan** `facecap.glb` | none (ARKit only) | 304 KB (201 KB) | 8.0k | unresolved | Baseline. Reads as a hinge — see below. |
 
 ## Why the original scan syncs badly — measured, not guessed
@@ -131,13 +132,22 @@ needed, and both are load-bearing:
 Ordered by how useful they are to *this* product, with the licence question front and centre
 — because the technical fit was never the hard part.
 
-### 1. Microsoft RocketBox — **MIT, 115 avatars** — the production answer
+### 1. Microsoft RocketBox — **MIT, 115 avatars** — ✅ tested, working, recommended
 <https://github.com/microsoft/Microsoft-Rocketbox>
 
-Released under MIT, which means you can actually ship it. 115 rigged, diverse, professionally
-made adult avatars, and they include visemes. Not yet tested in this spike — they ship as FBX,
-so they need an FBX → GLB conversion pass before they drop into the loader here. **This is the
-first thing to try next.**
+MIT licensed, so you can actually ship it. 40 rigged adult avatars (115 including children
+and professions), diverse, professionally made — and the **best facial rig surveyed here**:
+15 Oculus visemes + 52 ARKit blendshapes + 48 FACS action units, all authored.
+
+`Female_Adult_01` is converted and in the app. At **996 KB and 8,732 triangles** it is the
+smallest *and* the best-rigged of the five.
+
+**It does not convert with off-the-shelf tools**, which is the catch. Two silent failures:
+FBX2glTF writes all 175 blend-shape channels but **zeroes every vertex delta**, and glTF has
+no TGA support so **every RocketBox texture is dropped without an error** — leaving a white,
+bald, untextured model that looks converted. Both are fixable, and the pipeline that fixes
+them is committed at [`tools/rocketbox/`](tools/rocketbox/) with a one-command script for
+converting any of the other 39. Budget half a day if you want the full set.
 
 ### 2. MPFB / MakeHuman — **CC0 / CC-BY** — already working here
 <https://github.com/makehumancommunity/mpfb2> · shipped as `mpfb-cc0.glb`

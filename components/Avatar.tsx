@@ -116,9 +116,21 @@ function buildRig(scene: THREE.Group): Rig {
       // mouth shapes it binds, and only use vertex count to break ties.
       if (count > 0) {
         const b = createMorphBinding(mesh.morphTargetDictionary);
+        const morphPos = mesh.geometry.morphAttributes?.position;
         let mouthShapes = 0;
-        for (const name of b.index.keys()) {
-          if (name.startsWith("viseme_") || /^(jaw|mouth)/.test(name)) mouthShapes++;
+        for (const [name, idx] of b.index) {
+          if (!name.startsWith("viseme_") && !/^(jaw|mouth)/.test(name)) continue;
+          // Count only shapes that actually MOVE this mesh. RocketBox splits a character
+          // into body/head/eyes primitives that all carry the identical 175-target list,
+          // so counting names alone scores the body as highly as the face — and the body
+          // has no facial deltas at all.
+          const attr = morphPos?.[idx];
+          if (!attr) continue;
+          let moves = false;
+          for (let v = 0; v < attr.count && !moves; v += 7) {
+            if (Math.abs(attr.getX(v)) + Math.abs(attr.getY(v)) + Math.abs(attr.getZ(v)) > 1e-6) moves = true;
+          }
+          if (moves) mouthShapes++;
         }
         const verts = mesh.geometry.getAttribute("position")?.count ?? 0;
         const score = mouthShapes * 1e6 + verts;

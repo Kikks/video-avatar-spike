@@ -80,6 +80,16 @@ export function canonicaliseMorphName(raw: string): string {
   let n = raw.trim();
   const dot = n.lastIndexOf(".");
   if (dot >= 0) n = n.slice(dot + 1);
+  // Microsoft RocketBox indexes its shapes: AK_25_JawOpen, AA_VI_10_aa, AU_12_... .
+  // Strip the index so ARKit names match, and turn the viseme block into viseme_*.
+  const viseme = /^AA_VI_\d{2}_(.+)$/.exec(n);
+  if (viseme) {
+    const v = viseme[1];
+    // RocketBox spells them Sil/KK; the Oculus set is sil/kk.
+    const fixed = v === "Sil" ? "sil" : v === "KK" ? "kk" : v;
+    return `viseme_${fixed}`;
+  }
+  n = n.replace(/^AK_\d{2}_/, "");
   n = n.replace(/_L$/i, "Left").replace(/_R$/i, "Right");
   n = n.replace(/^blendshape\d*[._-]?/i, "");
   return n;
