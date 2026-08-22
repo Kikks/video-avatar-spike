@@ -50,6 +50,37 @@ Where it fails, specifically:
 - **Rounded vowels lag.** O and U fire correctly but typically a frame late, since the
   classifier needs history to distinguish them.
 
+### Update: the classifier was the bottleneck, and it is now measurable
+
+Instrumenting the driver over a 12-second clip gave a much sharper diagnosis than
+"energy-based analysis is approximate":
+
+| | wawa classifier | vowel-space blend |
+|---|---|---|
+| Most common shape | **`viseme_E`, 74.7% of speaking frames** | `viseme_E`, 47.1% |
+| Fricative share | 0.9% | 14.6% (realistic for English) |
+| Mean shapes active at once | 1.67 | 3.97 |
+
+**Three quarters of all speech was rendered as the same mouth shape.** That is not a
+property of the audio — it is structural. Reading wawa-lipsync's scoring function,
+`viseme_E` is hard-coded to score `1.0`, the largest constant in it, and a 1.3×
+"consistency" bonus then keeps whatever won the previous frame. Dumping the live score
+vector confirms it: `E:1.00 O:0.70 U:0.70`, frame after frame, barely varying. Those scores
+are quantised constants rather than confidences, so blending *them* would just average
+constants together.
+
+The replacement ignores the classifier and reads the two features that actually track vowel
+identity — the first two formant regions (200–800 Hz for jaw openness, 800–2500 Hz for lip
+spread vs rounding) — as a 2D coordinate, then blends the five vowel shapes by distance from
+it, with adaptive ranges so it follows the voice rather than fixed thresholds. Fricatives
+come from the 2.5–8 kHz bands where they actually live, and a sharp energy drop mid-utterance
+is treated as a stop closure that briefly shuts the lips — the cue energy-based lipsync
+misses most often. Both modes ship; switch between them in the debug panel under *Shape
+source* and judge by eye.
+
+This does not make it phoneme-accurate — nothing can, without timings. It makes the mouth
+*move like a mouth* instead of holding one pose for three quarters of every sentence.
+
 The important part: **it degrades gracefully.** It never does the thing that destroys the
 illusion outright — flapping out of time with the voice, or moving during silence. The worst
 case is "mouth moving roughly in time with speech", which is roughly where 2D talking-head
