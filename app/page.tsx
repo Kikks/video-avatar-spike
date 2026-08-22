@@ -43,9 +43,13 @@ export default function Page() {
     // One-time, client-only capability probe (WebGL renderer string, memory, cores).
     const profile = detectDeviceProfile();
     aliveness.settings.reducedMotion = profile.reducedMotion;
+    if (process.env.NODE_ENV !== "production") {
+      // Dev-only console handles: window.__lipsync.frame, window.__metrics.summary()
+      Object.assign(window as unknown as Record<string, unknown>, { __lipsync: lipsync, __aliveness: aliveness, __metrics: metrics });
+    }
     // eslint-disable-next-line react-hooks/set-state-in-effect -- intentional one-shot after mount
     setDeviceProfile(profile);
-  }, [aliveness]);
+  }, [aliveness, lipsync]);
 
   const tier: QualityTier = tierOverride === "auto" ? (deviceProfile?.tier ?? "high") : tierOverride;
   const tierSettings = TIER_SETTINGS[tier];

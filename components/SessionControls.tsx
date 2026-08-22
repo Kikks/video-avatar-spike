@@ -2,7 +2,7 @@
 import { useState } from "react";
 import type { Scenario } from "@/lib/scenarios";
 import type { SessionPhase } from "@/lib/useSession";
-import { SESSION_CAP_MS } from "@/lib/config";
+import { SESSION_CAP_MS, sessionCapLabel } from "@/lib/config";
 
 type MicState = "unknown" | "checking" | "ok" | "denied" | "unavailable";
 
@@ -98,8 +98,7 @@ export function SessionControls({ phase, scenarios, scenarioId, onScenarioChange
           Start session
         </button>
         <p className="text-xs text-ink-3">
-          Sessions are capped at {Math.round(SESSION_CAP_MS / 60000)} minutes. You can interrupt the character at any time by
-          speaking.
+          Sessions are capped at {sessionCapLabel()}. You can interrupt the character at any time by speaking.
         </p>
       </div>
     );

@@ -76,6 +76,7 @@ export type SessionSummary = {
     glbDownloadMs: number | null;
     glbDecodeMs: number | null;
     connectMs: number | null;
+    connectPhasesMs: Record<string, number>;
     sessionDurationMs: number | null;
     endReason: string | null;
     sessionCapMs: number;
@@ -138,6 +139,8 @@ export class Metrics {
   glbDecodeMs: number | null = null;
   sessionStartedAt: number | null = null;
   connectedAt: number | null = null;
+  /** Per-phase connect timings from RealtimeClient. */
+  connectPhases: Record<string, number> = {};
   endedAt: number | null = null;
   endReason: string | null = null;
 
@@ -184,6 +187,7 @@ export class Metrics {
     this.scenarioId = null;
     this.sessionStartedAt = null;
     this.connectedAt = null;
+    this.connectPhases = {};
     this.endedAt = null;
     this.endReason = null;
     this.latency = [];
@@ -445,6 +449,7 @@ export class Metrics {
         glbDecodeMs: this.glbDecodeMs,
         connectMs:
           this.connectedAt !== null && this.sessionStartedAt !== null ? this.connectedAt - this.sessionStartedAt : null,
+        connectPhasesMs: { ...this.connectPhases },
         sessionDurationMs:
           this.connectedAt !== null ? (this.endedAt ?? performance.now()) - this.connectedAt : null,
         endReason: this.endReason,

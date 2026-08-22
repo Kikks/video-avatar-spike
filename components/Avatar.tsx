@@ -207,7 +207,7 @@ export function Avatar({ lipsync, aliveness, materialStyle, tierSettings, onLoad
       // matte skin tone rather than a mannequin. Deliberately not photoreal.
       skin.roughness = 0.86;
       skin.envMapIntensity = 0.6;
-      skin.color.setRGB(1.62, 1.28, 1.1);
+      skin.color.setRGB(2.05, 1.5, 1.2);
     }
     if (skin.map) {
       skin.map.anisotropy = tierSettings.anisotropy;

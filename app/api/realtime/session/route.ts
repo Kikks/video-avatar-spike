@@ -66,7 +66,8 @@ async function hangup(callId: string, apiKey: string, why: string): Promise<numb
       method: "POST",
       headers: { Authorization: `Bearer ${apiKey}` },
     });
-    console.log(`[session] hangup ${callId} (${why}) -> ${res.status}`);
+    // 404 = the call already ended (e.g. the browser closed the peer connection first).
+    console.log(`[session] hangup ${callId} (${why}) -> ${res.status}${res.status === 404 ? " (already ended)" : ""}`);
     return res.status;
   } catch (err) {
     console.warn(`[session] hangup ${callId} (${why}) failed`, err);

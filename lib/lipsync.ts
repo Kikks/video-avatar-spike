@@ -16,6 +16,12 @@
 import { Lipsync } from "wawa-lipsync";
 import type { ArkitShape } from "./morphs";
 
+/**
+ * Module scope on purpose: the browser allows exactly one MediaElementAudioSourceNode
+ * per element per document, regardless of how many drivers we create.
+ */
+const elementSources = new WeakMap<HTMLMediaElement, MediaElementAudioSourceNode>();
+
 export const VISEME_NAMES = ["sil", "PP", "FF", "TH", "DD", "kk", "CH", "SS", "nn", "RR", "aa", "E", "I", "O", "U"] as const;
 export type VisemeName = (typeof VISEME_NAMES)[number];
 
@@ -39,7 +45,7 @@ export const DEFAULT_LIPSYNC_SETTINGS: LipsyncSettings = {
   release: 0.22,
   gain: 1.0,
   threshold: 0.035,
-  jawFromEnergy: 0.35,
+  jawFromEnergy: 0.18,
 };
 
 export type LipsyncFrame = {
@@ -91,7 +97,7 @@ export class LipsyncDriver {
   private analyser: AnalyserNode | null = null;
   private sourceNode: AudioNode | null = null;
   private sink: GainNode | null = null;
-  private elementSources = new WeakMap<HTMLMediaElement, MediaElementAudioSourceNode>();
+  private routedToDestination = false;
   private wasSpeaking = false;
 
   get audioContext() {
@@ -133,21 +139,42 @@ export class LipsyncDriver {
   }
 
   /**
-   * Tap an <audio>/<video> element (local test clips). Once an element is captured by
-   * createMediaElementSource its sound only flows through the graph, so we also connect
-   * it to the destination to keep it audible.
+   * Tap an <audio>/<video> element (local test clips).
+   *
+   * `createMediaElementSource` may only be called ONCE per element for the lifetime of
+   * the document, and it permanently reroutes that element's audio into the graph that
+   * captured it. So: cache the node per element at module scope, and if the element is
+   * already bound to a different AudioContext (driver rebuilt, e.g. hot reload), fall
+   * back to `captureStream()`, which taps without taking ownership of playback.
    */
   attachElement(el: HTMLMediaElement) {
     if (!this.ensure()) return;
     this.detachSource();
-    let src = this.elementSources.get(el);
-    if (!src) {
-      src = this.ctx!.createMediaElementSource(el);
-      this.elementSources.set(el, src);
+    const ctx = this.ctx!;
+    const cached = elementSources.get(el);
+    if (cached && cached.context === ctx) {
+      cached.connect(this.analyser!);
+      cached.connect(ctx.destination); // captured elements are only audible via the graph
+      this.sourceNode = cached;
+      this.routedToDestination = true;
+    } else if (!cached) {
+      const node = ctx.createMediaElementSource(el);
+      elementSources.set(el, node);
+      node.connect(this.analyser!);
+      node.connect(ctx.destination);
+      this.sourceNode = node;
+      this.routedToDestination = true;
+    } else {
+      const capturable = el as HTMLMediaElement & { captureStream?: () => MediaStream };
+      if (typeof capturable.captureStream !== "function") {
+        console.warn("[lipsync] element already bound to another AudioContext and captureStream is unavailable");
+        return;
+      }
+      const node = ctx.createMediaStreamSource(capturable.captureStream());
+      node.connect(this.analyser!);
+      this.sourceNode = node; // playback stays on the element itself
+      this.routedToDestination = false;
     }
-    src.connect(this.analyser!);
-    src.connect(this.ctx!.destination);
-    this.sourceNode = src;
     this.frame.source = "element";
     this.resetState();
   }
@@ -159,6 +186,7 @@ export class LipsyncDriver {
       /* already disconnected */
     }
     this.sourceNode = null;
+    this.routedToDestination = false;
     this.frame.source = "none";
   }
 
@@ -242,16 +270,16 @@ export const ARKIT_VISEME_RECIPES: Record<VisemeName, Partial<Record<ArkitShape,
   PP: { mouthPressLeft: 0.55, mouthPressRight: 0.55, mouthClose: 0.35, jawOpen: 0.05 },
   FF: { mouthRollLower: 0.5, mouthPressLeft: 0.2, mouthPressRight: 0.2, jawOpen: 0.1, mouthLowerDownLeft: 0.1, mouthLowerDownRight: 0.1 },
   TH: { tongueOut: 0.35, jawOpen: 0.2, mouthStretchLeft: 0.1, mouthStretchRight: 0.1 },
-  DD: { jawOpen: 0.22, mouthShrugUpper: 0.15, mouthStretchLeft: 0.1, mouthStretchRight: 0.1 },
-  kk: { jawOpen: 0.3, mouthStretchLeft: 0.12, mouthStretchRight: 0.12 },
-  CH: { mouthFunnel: 0.45, mouthPucker: 0.2, jawOpen: 0.15, mouthShrugUpper: 0.1 },
+  DD: { jawOpen: 0.18, mouthShrugUpper: 0.15, mouthStretchLeft: 0.1, mouthStretchRight: 0.1 },
+  kk: { jawOpen: 0.22, mouthStretchLeft: 0.12, mouthStretchRight: 0.12 },
+  CH: { mouthFunnel: 0.45, mouthPucker: 0.2, jawOpen: 0.12, mouthShrugUpper: 0.1 },
   SS: { mouthStretchLeft: 0.3, mouthStretchRight: 0.3, mouthSmileLeft: 0.12, mouthSmileRight: 0.12, jawOpen: 0.08 },
   nn: { jawOpen: 0.18, mouthPressLeft: 0.12, mouthPressRight: 0.12 },
   RR: { mouthFunnel: 0.35, mouthPucker: 0.35, jawOpen: 0.15 },
-  aa: { jawOpen: 0.75, mouthStretchLeft: 0.1, mouthStretchRight: 0.1, mouthLowerDownLeft: 0.15, mouthLowerDownRight: 0.15 },
-  E: { jawOpen: 0.35, mouthSmileLeft: 0.3, mouthSmileRight: 0.3, mouthStretchLeft: 0.2, mouthStretchRight: 0.2, mouthUpperUpLeft: 0.1, mouthUpperUpRight: 0.1 },
+  aa: { jawOpen: 0.52, mouthStretchLeft: 0.1, mouthStretchRight: 0.1, mouthLowerDownLeft: 0.15, mouthLowerDownRight: 0.15 },
+  E: { jawOpen: 0.26, mouthSmileLeft: 0.3, mouthSmileRight: 0.3, mouthStretchLeft: 0.2, mouthStretchRight: 0.2, mouthUpperUpLeft: 0.1, mouthUpperUpRight: 0.1 },
   I: { jawOpen: 0.15, mouthSmileLeft: 0.5, mouthSmileRight: 0.5, mouthStretchLeft: 0.25, mouthStretchRight: 0.25 },
-  O: { jawOpen: 0.45, mouthFunnel: 0.6, mouthPucker: 0.3 },
+  O: { jawOpen: 0.36, mouthFunnel: 0.6, mouthPucker: 0.3 },
   U: { jawOpen: 0.15, mouthPucker: 0.8, mouthFunnel: 0.4 },
 };
 

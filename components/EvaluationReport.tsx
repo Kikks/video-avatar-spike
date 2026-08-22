@@ -3,6 +3,7 @@ import { useState } from "react";
 import type { EvaluationResponse } from "@/lib/evaluation";
 import type { TranscriptEntry } from "@/lib/useSession";
 import type { Scenario } from "@/lib/scenarios";
+import { sessionCapLabel } from "@/lib/config";
 
 type Props = {
   scenario: Scenario;
@@ -59,7 +60,7 @@ export function EvaluationReport({
         <h2 className="text-lg font-semibold">Session ended</h2>
         <p className="text-sm text-ink-2">
           {endReason === "cap"
-            ? "The five-minute cap was reached."
+            ? `The ${sessionCapLabel()} session cap was reached.`
             : endReason === "failure"
               ? "The session ended because of a connection problem."
               : "Nice work. Here is how it went."}

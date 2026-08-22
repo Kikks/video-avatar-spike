@@ -97,6 +97,8 @@ const SESSION_ACK_TIMEOUT_MS = 8_000;
 const DISCONNECT_GRACE_MS = 8_000;
 
 export class RealtimeClient {
+  /** Wall-clock ms per connect phase. Populated during connect(); read after. */
+  readonly phases: Record<string, number> = {};
   private pc: RTCPeerConnection | null = null;
   private dc: RTCDataChannel | null = null;
   private mic: MediaStream | null = null;
@@ -150,6 +152,12 @@ export class RealtimeClient {
   async connect(): Promise<void> {
     if (this.status !== "idle") throw new Error("RealtimeClient.connect() called twice");
     this.setStatus("connecting");
+    let mark = performance.now();
+    const phase = (name: string) => {
+      const now = performance.now();
+      this.phases[name] = now - mark;
+      mark = now;
+    };
 
     // 1. Microphone first: if this is denied, nothing else should be charged.
     try {
@@ -164,6 +172,7 @@ export class RealtimeClient {
       }
       throw this.fail("mic-unavailable", "No usable microphone was found.", err);
     }
+    phase("microphone");
     if (this.closed) return;
 
     // 2. Ephemeral client secret from our server (the only place the API key lives).
@@ -192,6 +201,7 @@ export class RealtimeClient {
       if (err instanceof RealtimeFailure) throw err;
       throw this.fail("secret-failed", "Could not reach the session endpoint.", err);
     }
+    phase("clientSecret");
     if (this.closed) return;
     this.model = secret.model;
 
@@ -231,9 +241,12 @@ export class RealtimeClient {
       };
     });
 
+    phase("peerSetup");
+
     // 4. SDP offer/answer with the ephemeral secret, straight to OpenAI.
     const offer = await pc.createOffer();
     await pc.setLocalDescription(offer);
+    phase("createOffer");
     if (this.closed) return;
     let sdpRes: Response;
     try {
@@ -251,6 +264,7 @@ export class RealtimeClient {
     }
     this.callId = sdpRes.headers.get("Location")?.split("/").pop() ?? null;
     const answerSdp = await sdpRes.text();
+    phase("sdpExchange");
     if (this.closed) return;
     await pc.setRemoteDescription({ type: "answer", sdp: answerSdp });
     this.emitConnection();
@@ -259,6 +273,7 @@ export class RealtimeClient {
     await withTimeout(dcOpen, CONNECT_TIMEOUT_MS, () =>
       this.fail("connect-timeout", "Timed out while connecting to the character.")
     );
+    phase("iceAndDataChannel");
     if (this.closed) return;
 
     // 6. Send the session configuration and wait for the acknowledgement (best effort).
@@ -269,6 +284,7 @@ export class RealtimeClient {
     });
     this.send({ type: "session.update", session: secret.sessionConfig });
     await Promise.race([acked, sleep(SESSION_ACK_TIMEOUT_MS)]);
+    phase("sessionAck");
     this.sessionUpdatedResolve = null;
     if (this.closed) return;
     this.setStatus("connected");
@@ -369,6 +385,17 @@ export class RealtimeClient {
     this.closed = true;
     if (this.disconnectTimer) clearTimeout(this.disconnectTimer);
     const callId = this.callId;
+    // Ask the server to hang up FIRST: closing the peer connection ends the call on
+    // OpenAI's side anyway, so a hangup sent afterwards just 404s. Sending it first
+    // means the call is also torn down if our teardown below fails or the tab is killed.
+    if (callId) {
+      void fetch("/api/realtime/session", {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ callId }),
+        keepalive: true,
+      }).catch(() => {});
+    }
     try {
       this.dc?.close();
     } catch {}
@@ -381,15 +408,6 @@ export class RealtimeClient {
     this.mic = null;
     this.opts.audioElement.srcObject = null;
     this.setStatus(reason === "failure" ? "failed" : "closed");
-    // Best-effort server-side hangup so the call is not billed after we leave.
-    if (callId) {
-      void fetch("/api/realtime/session", {
-        method: "DELETE",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ callId }),
-        keepalive: true,
-      }).catch(() => {});
-    }
     this.opts.onClosed(reason);
   }
 

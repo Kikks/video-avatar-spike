@@ -18,16 +18,18 @@ type Props = {
   className?: string;
 };
 
-/** Caps the render loop on the low tier (frameloop="never" + manual advance). */
+/**
+ * Drives the render loop at a fixed rate on the low tier.
+ *
+ * The Canvas is put into frameloop="never" by its PROP (see below), not by calling
+ * setFrameloop() here: <Canvas frameloop> is declarative, so any re-render of the
+ * parent re-applies the prop and silently undoes an imperative setFrameloop. This
+ * component therefore only pumps advance(); it never changes the mode.
+ */
 function FrameLimiter({ targetFps }: { targetFps: number }) {
   const advance = useThree((s) => s.advance);
-  const setFrameloop = useThree((s) => s.setFrameloop);
   useEffect(() => {
-    if (targetFps <= 0) {
-      setFrameloop("always");
-      return;
-    }
-    setFrameloop("never");
+    if (targetFps <= 0) return;
     const interval = 1000 / targetFps;
     let last = 0;
     let raf = 0;
@@ -39,11 +41,8 @@ function FrameLimiter({ targetFps }: { targetFps: number }) {
       }
     };
     raf = requestAnimationFrame(loop);
-    return () => {
-      cancelAnimationFrame(raf);
-      setFrameloop("always");
-    };
-  }, [targetFps, advance, setFrameloop]);
+    return () => cancelAnimationFrame(raf);
+  }, [targetFps, advance]);
   return null;
 }
 
@@ -89,6 +88,8 @@ export function AvatarScene({ lipsync, aliveness, tier, tierSettings, materialSt
   return (
     <div className={`stage-bg ${className ?? "relative h-full w-full"}`}>
       <Canvas
+        // Declarative: "never" means we pump frames ourselves at tierSettings.targetFps.
+        frameloop={tierSettings.targetFps > 0 ? "never" : "always"}
         dpr={[1, tierSettings.dprCap]}
         shadows={tierSettings.shadows}
         gl={{
@@ -100,8 +101,13 @@ export function AvatarScene({ lipsync, aliveness, tier, tierSettings, materialSt
           outputColorSpace: THREE.SRGBColorSpace,
         }}
         camera={{ fov: 26, near: 0.05, far: 20, position: [0.42, 0.08, 1.75] }}
-        onCreated={({ camera }) => {
-          camera.lookAt(0, 0.02, 0);
+        onCreated={(state) => {
+          state.camera.lookAt(0, 0.02, 0);
+          if (process.env.NODE_ENV !== "production") {
+            // Dev-only: lets us time a full frame directly (state.advance) instead of
+            // relying on requestAnimationFrame, which headless/background tabs throttle.
+            (window as unknown as { __r3f?: unknown }).__r3f = state;
+          }
         }}
         className="!absolute inset-0"
       >

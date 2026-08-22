@@ -324,6 +324,7 @@ export function useSession(opts: {
     }
     if (clientRef.current !== client) return;
 
+    Object.assign(metrics.connectPhases, client.phases);
     metrics.markConnected();
     const startedAt = performance.now();
     startedAtRef.current = startedAt;

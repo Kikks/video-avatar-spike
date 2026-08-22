@@ -174,8 +174,9 @@ export async function POST(req: NextRequest) {
     } catch (err) {
       lastReason = err instanceof Error ? err.message : String(err);
       console.error(`[evaluate] attempt ${attempt} failed: ${lastReason}`);
-      // Upstream/API errors are not fixed by retrying with a nudge; bail early on auth/quota.
-      if (/401|403|insufficient_quota|429/.test(lastReason)) break;
+      // A retry only helps malformed output. Auth, quota and model-access failures
+      // (404 "organization must be verified") are permanent: bail rather than pay twice.
+      if (/\b(401|403|404|429)\b|insufficient_quota/.test(lastReason)) break;
     }
   }
   return NextResponse.json(
