@@ -1,0 +1,15 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "attach-3000",
+      "url": "http://localhost:3000"
+    },
+    {
+      "name": "next-dev",
+      "runtimeExecutable": "pnpm",
+      "runtimeArgs": ["dev", "--port", "3210"],
+      "port": 3210
+    }
+  ]
+}
