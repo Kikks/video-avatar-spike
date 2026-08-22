@@ -4,6 +4,7 @@ import { Environment, Lightformer } from "@react-three/drei";
 import { Suspense, useEffect } from "react";
 import * as THREE from "three";
 import type { QualityTier, TierSettings } from "@/lib/deviceTier";
+import type { AvatarDef } from "@/lib/config";
 import type { LipsyncDriver } from "@/lib/lipsync";
 import type { Aliveness } from "@/lib/aliveness";
 import { Avatar, type MaterialStyle, type AvatarLoadInfo } from "./Avatar";
@@ -14,6 +15,7 @@ type Props = {
   tier: QualityTier;
   tierSettings: TierSettings;
   materialStyle: MaterialStyle;
+  avatar: AvatarDef;
   onAvatarLoaded?: (info: AvatarLoadInfo) => void;
   className?: string;
 };
@@ -84,7 +86,7 @@ function Studio({ resolution, shadows }: { resolution: number; shadows: boolean 
   );
 }
 
-export function AvatarScene({ lipsync, aliveness, tier, tierSettings, materialStyle, onAvatarLoaded, className }: Props) {
+export function AvatarScene({ lipsync, aliveness, tier, tierSettings, materialStyle, avatar, onAvatarLoaded, className }: Props) {
   return (
     <div className={`stage-bg ${className ?? "relative h-full w-full"}`}>
       <Canvas
@@ -115,10 +117,12 @@ export function AvatarScene({ lipsync, aliveness, tier, tierSettings, materialSt
         <Suspense fallback={null}>
           <Studio resolution={tierSettings.envResolution} shadows={tierSettings.shadows} />
           <Avatar
+            key={avatar.id}
             lipsync={lipsync}
             aliveness={aliveness}
             materialStyle={materialStyle}
             tierSettings={tierSettings}
+            avatar={avatar}
             onLoaded={onAvatarLoaded}
           />
         </Suspense>

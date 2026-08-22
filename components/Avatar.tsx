@@ -5,7 +5,7 @@ import * as THREE from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { MeshoptDecoder } from "three/examples/jsm/libs/meshopt_decoder.module.js";
 import type { Aliveness } from "@/lib/aliveness";
-import { AVATAR_URL } from "@/lib/config";
+import { getAvatar, type AvatarDef } from "@/lib/config";
 import type { TierSettings } from "@/lib/deviceTier";
 import { visemesToArkit, visemesToOculus, type LipsyncDriver } from "@/lib/lipsync";
 import { metrics } from "@/lib/metrics";
@@ -18,9 +18,13 @@ export type AvatarLoadInfo = {
   morphTargetCount: number;
   arkitFound: number;
   arkitMissing: string[];
+  /** Oculus visemes present. When 15, viseme weights drive authored shapes directly. */
+  oculusVisemes: number;
   rawMorphNames: string[];
   triangles: number;
   meshes: string[];
+  /** How many meshes receive morph values (RPM puts visemes on head, teeth AND eyes). */
+  morphMeshCount: number;
   decodeMs: number | null;
 };
 
@@ -34,19 +38,54 @@ const extendLoader = (loader: GLTFLoader) => {
   loader.setMeshoptDecoder(MeshoptDecoder);
 };
 
-/** Normalised head height in scene units; the camera and bust are tuned for this. */
-const HEAD_HEIGHT = 0.62;
-const NECK_BASE_Y = -0.3;
+/** Normalised FACE height in scene units; the camera and bust are tuned for this. */
+const HEAD_HEIGHT = 0.54;
+const NECK_BASE_Y = -0.36;
+/** Where the centre of the face should sit, so the camera framing holds for any model. */
+// Sits slightly below the camera target so hair, hats and tall hairstyles have headroom:
+// framing is measured on the FACE mesh, which by definition excludes whatever is on top.
+const FACE_CENTRE = new THREE.Vector3(0, -0.02, 0);
+
+type MorphMesh = { mesh: THREE.Mesh; binding: MorphBinding };
 
 type Rig = {
   head: THREE.Mesh | null;
   binding: MorphBinding;
+  /** True when the model provides all 15 Oculus visemes as authored shapes. */
+  hasAuthoredVisemes: boolean;
+  /** Every mesh carrying morph targets, each with its own index mapping. */
+  morphMeshes: MorphMesh[];
   eyes: { node: THREE.Object3D; base: THREE.Euler }[];
   teeth: THREE.Object3D | null;
   skinMaterial: THREE.MeshStandardMaterial | null;
   eyeMaterial: THREE.MeshStandardMaterial | null;
   info: AvatarLoadInfo;
 };
+
+/**
+ * Precise world-space bounds of a mesh.
+ *
+ * Two traps, both of which produced a badly framed camera during this spike:
+ *  - `geometry.boundingBox` includes morph-target extremes, inflating the box severalfold.
+ *  - For a SKINNED mesh the position buffer holds BIND-POSE vertices, and the GPU places
+ *    them via bone matrices. Measuring the raw buffer put this avatar's head at y≈0.06
+ *    when it actually renders at y≈1.4, so the camera framed its legs. `getVertexPosition`
+ *    applies skinning and gives the position that is really drawn.
+ */
+function preciseBounds(mesh: THREE.Mesh, target: THREE.Box3): THREE.Box3 {
+  const pos = mesh.geometry.getAttribute("position");
+  const v = new THREE.Vector3();
+  const skinned = mesh as THREE.SkinnedMesh;
+  const useSkinning = skinned.isSkinnedMesh && typeof skinned.getVertexPosition === "function";
+  if (useSkinning) skinned.skeleton?.update();
+  target.makeEmpty();
+  for (let i = 0; i < pos.count; i++) {
+    if (useSkinning) skinned.getVertexPosition(i, v);
+    else v.fromBufferAttribute(pos as THREE.BufferAttribute, i);
+    target.expandByPoint(v.applyMatrix4(mesh.matrixWorld));
+  }
+  return target;
+}
 
 function buildRig(scene: THREE.Group): Rig {
   let head: THREE.Mesh | null = null;
@@ -56,6 +95,7 @@ function buildRig(scene: THREE.Group): Rig {
   const eyes: Rig["eyes"] = [];
   let teeth: THREE.Object3D | null = null;
 
+  const morphMeshes: MorphMesh[] = [];
   scene.traverse((obj) => {
     if ((obj as THREE.Mesh).isMesh) {
       const mesh = obj as THREE.Mesh;
@@ -63,9 +103,29 @@ function buildRig(scene: THREE.Group): Rig {
       const index = mesh.geometry.index;
       triangles += index ? index.count / 3 : mesh.geometry.attributes.position.count / 3;
       const count = mesh.morphTargetDictionary ? Object.keys(mesh.morphTargetDictionary).length : 0;
-      if (count > best) {
-        best = count;
-        head = mesh;
+      if (count > 0) {
+        // Drive EVERY mesh that has targets. RPM-style avatars split the same viseme
+        // across head, teeth and eyes; animating only the head leaves the teeth behind.
+        const binding = createMorphBinding(mesh.morphTargetDictionary);
+        if (binding.index.size > 0) morphMeshes.push({ mesh, binding });
+      }
+      // Pick the face by what it can DO, not by size. Two heuristics already failed here:
+      // "most morph targets" chose an eyeball (RPM puts the same 72 targets on head,
+      // teeth and both eyes), and "most vertices among morph meshes" chose the eyelashes
+      // on the MakeHuman model. The face is the mesh that can SPEAK — score by how many
+      // mouth shapes it binds, and only use vertex count to break ties.
+      if (count > 0) {
+        const b = createMorphBinding(mesh.morphTargetDictionary);
+        let mouthShapes = 0;
+        for (const name of b.index.keys()) {
+          if (name.startsWith("viseme_") || /^(jaw|mouth)/.test(name)) mouthShapes++;
+        }
+        const verts = mesh.geometry.getAttribute("position")?.count ?? 0;
+        const score = mouthShapes * 1e6 + verts;
+        if (score > best) {
+          best = score;
+          head = mesh;
+        }
       }
       mesh.frustumCulled = false;
     }
@@ -82,19 +142,29 @@ function buildRig(scene: THREE.Group): Rig {
     });
   }
 
-  // Normalise scale/position: height -> HEAD_HEIGHT, neck base -> NECK_BASE_Y, centred on x/z.
-  // Reset first so this is idempotent (React StrictMode runs useMemo twice in dev), and
-  // measure precisely from vertex positions: geometry bounding boxes include morph-target
-  // deltas and would inflate the box several times over.
+  // Normalise on the FACE mesh, not the whole model. A head-only scan and a full-body
+  // avatar have wildly different overall bounds; framing on the face is the only thing
+  // that keeps one camera working for both. Reset first so this is idempotent (React
+  // StrictMode runs useMemo twice), and measure precisely from vertex positions, because
+  // geometry bounding boxes include morph-target extremes and inflate the box severalfold.
   scene.scale.setScalar(1);
   scene.position.set(0, 0, 0);
   scene.updateMatrixWorld(true);
-  const box = new THREE.Box3().setFromObject(scene, true);
+  const faceMesh = (head as THREE.Mesh | null) ?? null;
+  const box = new THREE.Box3();
+  if (faceMesh) faceBounds(faceMesh, box);
+  else box.setFromObject(scene, true);
   const size = new THREE.Vector3();
   box.getSize(size);
+  const centre = new THREE.Vector3();
+  box.getCenter(centre);
   const scale = size.y > 0 ? HEAD_HEIGHT / size.y : 1;
   scene.scale.setScalar(scale);
-  scene.position.set(-(box.min.x + size.x / 2) * scale, NECK_BASE_Y - box.min.y * scale, -(box.min.z + size.z / 2) * scale);
+  scene.position.set(
+    FACE_CENTRE.x - centre.x * scale,
+    FACE_CENTRE.y - centre.y * scale,
+    FACE_CENTRE.z - centre.z * scale
+  );
 
   // Materials: skin on the head, a separate glossy material on the eyes for catchlights.
   //
@@ -160,6 +230,11 @@ function buildRig(scene: THREE.Group): Rig {
   return {
     head: headMesh,
     binding,
+    // A real viseme set, not necessarily all 15 — MakeHuman ships 14 (no viseme_sil, which
+    // is a no-op shape anyway) and VRoid aliases five strong vowels plus a lip-close.
+    // Anything at this level is better driven directly than synthesised from ARKit parts.
+    hasAuthoredVisemes: binding.oculusFound.length >= 10,
+    morphMeshes,
     eyes,
     teeth,
     skinMaterial,
@@ -169,12 +244,73 @@ function buildRig(scene: THREE.Group): Rig {
       morphTargetCount: binding.rawNames.length,
       arkitFound: binding.arkitFound.length,
       arkitMissing: binding.arkitMissing,
+      oculusVisemes: binding.oculusFound.length,
       rawMorphNames: binding.rawNames,
       triangles: Math.round(triangles),
       meshes,
+      morphMeshCount: morphMeshes.length,
       decodeMs,
     },
   };
+}
+
+/**
+ * Bounds of the FACE within a mesh — which is not the same as the bounds of the mesh.
+ * MakeHuman-style exports put the facial morph targets on one single whole-body mesh, so
+ * measuring the mesh frames the camera on the entire body.
+ *
+ * The trick: the face is exactly where the facial morph targets move vertices. Take the
+ * union of vertices displaced by the mouth and eye shapes and measure only those. This
+ * works for a head-only scan, a multi-mesh RPM avatar and a one-mesh MakeHuman body alike,
+ * and needs no skeleton.
+ */
+function faceBounds(mesh: THREE.Mesh, target: THREE.Box3): THREE.Box3 {
+  const dict = mesh.morphTargetDictionary;
+  const morphAttrs = mesh.geometry.morphAttributes?.position;
+  if (!dict || !morphAttrs) return preciseBounds(mesh, target);
+
+  const probes = ["jawOpen", "viseme_aa", "Fcl_MTH_A", "mouthFunnel", "eyeBlinkLeft", "Fcl_EYE_Close_L", "browInnerUp"];
+  const attrs = probes.map((n) => (dict[n] !== undefined ? morphAttrs[dict[n]] : null)).filter(Boolean) as THREE.BufferAttribute[];
+  if (!attrs.length) return preciseBounds(mesh, target);
+
+  // Largest displacement seen, so the threshold scales with whatever units the model uses.
+  let maxLen = 0;
+  const lens: number[] = [];
+  const count = attrs[0].count;
+  for (let i = 0; i < count; i++) {
+    let best = 0;
+    for (const a of attrs) {
+      const l = Math.hypot(a.getX(i), a.getY(i), a.getZ(i));
+      if (l > best) best = l;
+    }
+    lens.push(best);
+    if (best > maxLen) maxLen = best;
+  }
+  if (maxLen <= 0) return preciseBounds(mesh, target);
+
+  const cutoff = maxLen * 0.02;
+  const skinned = mesh as THREE.SkinnedMesh;
+  const useSkinning = skinned.isSkinnedMesh && typeof skinned.getVertexPosition === "function";
+  if (useSkinning) skinned.skeleton?.update();
+  const pos = mesh.geometry.getAttribute("position");
+  const v = new THREE.Vector3();
+  target.makeEmpty();
+  let used = 0;
+  for (let i = 0; i < count; i++) {
+    if (lens[i] < cutoff) continue;
+    if (useSkinning) skinned.getVertexPosition(i, v);
+    else v.fromBufferAttribute(pos as THREE.BufferAttribute, i);
+    target.expandByPoint(v.applyMatrix4(mesh.matrixWorld));
+    used++;
+  }
+  // Too few moving vertices to trust (a model with token morph data) — fall back.
+  if (used < 20) return preciseBounds(mesh, target);
+  // Facial morphs cover the face but not the skull; add headroom so the crown is not cut.
+  const size = new THREE.Vector3();
+  target.getSize(size);
+  target.max.y += size.y * 0.42;
+  target.min.y -= size.y * 0.12;
+  return target;
 }
 
 type Props = {
@@ -182,11 +318,12 @@ type Props = {
   aliveness: Aliveness;
   materialStyle: MaterialStyle;
   tierSettings: TierSettings;
+  avatar: AvatarDef;
   onLoaded?: (info: AvatarLoadInfo) => void;
 };
 
-export function Avatar({ lipsync, aliveness, materialStyle, tierSettings, onLoaded }: Props) {
-  const gltf = useLoader(GLTFLoader, AVATAR_URL, extendLoader);
+export function Avatar({ lipsync, aliveness, materialStyle, tierSettings, avatar, onLoaded }: Props) {
+  const gltf = useLoader(GLTFLoader, avatar.url, extendLoader);
   const rig = useMemo(() => buildRig(gltf.scene), [gltf.scene]);
   const pivot = useRef<THREE.Group>(null);
   const bust = useRef<THREE.Group>(null);
@@ -258,13 +395,22 @@ export function Avatar({ lipsync, aliveness, materialStyle, tierSettings, onLoad
     const v = values.current;
     for (const k in v) v[k] = 0;
     if (lipsync.settings.enabled) {
-      if (rig.binding.convention === "oculus" || rig.binding.convention === "mixed") visemesToOculus(lf.weights, v);
-      if (rig.binding.convention === "arkit" || rig.binding.convention === "mixed") {
+      if (rig.hasAuthoredVisemes) {
+        // The model ships a shape per viseme, authored by whoever built it. Drive those
+        // directly and do NOT also stack the ARKit recipes on top — that double-drives
+        // the mouth and over-opens it. Keep only the amplitude-follow on the jaw, which
+        // is what actually reads as "in time with the voice".
+        visemesToOculus(lf.weights, v);
+        if (rig.binding.index.has("jawOpen")) {
+          v.jawOpen = (v.jawOpen ?? 0) + lf.energy * lipsync.settings.jawFromEnergy * 0.6;
+        }
+      } else {
+        // No viseme set: synthesise each mouth shape from ARKit components.
         visemesToArkit(lf.weights, lf.energy, lipsync.settings.jawFromEnergy, v);
       }
     }
     accumulateMorphs(v, al.morphs);
-    if (rig.head) applyMorphs(rig.head.morphTargetInfluences, rig.binding, v);
+    for (const { mesh, binding } of rig.morphMeshes) applyMorphs(mesh.morphTargetInfluences, binding, v);
 
     // --- eyes ---
     for (const { node, base } of rig.eyes) {
@@ -276,7 +422,7 @@ export function Avatar({ lipsync, aliveness, materialStyle, tierSettings, onLoad
       pivot.current.rotation.set(al.headRotation[0], al.headRotation[1], al.headRotation[2]);
       pivot.current.position.y = (al.breath - 0.5) * 0.006;
     }
-    if (bust.current) {
+    if (bust.current && !avatar.hasBody) {
       const b = (al.breath - 0.5) * 2; // -1..1
       bust.current.scale.set(1 + b * 0.012, 1 + b * 0.02, 1 + b * 0.018);
       bust.current.position.y = b * 0.004;
@@ -285,8 +431,9 @@ export function Avatar({ lipsync, aliveness, materialStyle, tierSettings, onLoad
 
   return (
     <group>
-      {/* shoulders / upper body: procedural stylised bust (the GLB is head-only) */}
-      <group ref={bust}>
+      {/* Procedural stylised bust — only for head-only models. Avatars that ship their
+          own torso (RPM and friends) render it themselves. */}
+      <group ref={bust} visible={!avatar.hasBody}>
         <mesh position={[0, NECK_BASE_Y - 0.075, -0.01]} castShadow={tierSettings.shadows} receiveShadow={tierSettings.shadows}>
           <cylinderGeometry args={[0.085, 0.1, 0.17, 24]} />
           <meshStandardMaterial color="#cfa890" roughness={0.85} metalness={0} />
@@ -303,4 +450,5 @@ export function Avatar({ lipsync, aliveness, materialStyle, tierSettings, onLoad
   );
 }
 
-useLoader.preload(GLTFLoader, AVATAR_URL, extendLoader);
+// Preload only the default; the others load on demand when switched in the debug panel.
+useLoader.preload(GLTFLoader, getAvatar("").url, extendLoader);

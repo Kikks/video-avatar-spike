@@ -8,6 +8,7 @@ import { SessionControls } from "@/components/SessionControls";
 import { TranscriptPanel } from "@/components/TranscriptPanel";
 import { Aliveness } from "@/lib/aliveness";
 import { detectDeviceProfile, TIER_SETTINGS, type DeviceProfile, type QualityTier } from "@/lib/deviceTier";
+import { AVATARS, DEFAULT_AVATAR_ID, getAvatar } from "@/lib/config";
 import type { EvaluationResponse } from "@/lib/evaluation";
 import { LipsyncDriver } from "@/lib/lipsync";
 import { metrics } from "@/lib/metrics";
@@ -31,6 +32,7 @@ export default function Page() {
   const [deviceProfile, setDeviceProfile] = useState<DeviceProfile | null>(null);
   const [tierOverride, setTierOverride] = useState<TierOverride>("auto");
   const [materialStyle, setMaterialStyle] = useState<MaterialStyle>("stylised");
+  const [avatarId, setAvatarId] = useState(DEFAULT_AVATAR_ID);
   const [debugOpen, setDebugOpen] = useState(false);
   const [avatarInfo, setAvatarInfo] = useState<AvatarLoadInfo | null>(null);
   const [evalState, setEvalState] = useState<EvalState>({ loading: false, result: null, error: null });
@@ -54,6 +56,7 @@ export default function Page() {
   const tier: QualityTier = tierOverride === "auto" ? (deviceProfile?.tier ?? "high") : tierOverride;
   const tierSettings = TIER_SETTINGS[tier];
   const scenario = getScenario(scenarioId) ?? SCENARIOS[0];
+  const avatar = getAvatar(avatarId);
 
   const session = useSession({ scenarioId, audioRef, lipsync, tier, deviceProfile });
   const { state } = session;
@@ -172,6 +175,7 @@ export default function Page() {
             tier={tier}
             tierSettings={tierSettings}
             materialStyle={materialStyle}
+            avatar={avatar}
             onAvatarLoaded={setAvatarInfo}
             className="absolute inset-0"
           />
@@ -263,6 +267,9 @@ export default function Page() {
         onTierOverride={setTierOverride}
         materialStyle={materialStyle}
         onMaterialStyle={setMaterialStyle}
+        avatars={AVATARS}
+        avatarId={avatarId}
+        onAvatarId={setAvatarId}
         avatarInfo={avatarInfo}
         onPlayTestClip={toggleTestClip}
         testClipPlaying={testClipPlaying}

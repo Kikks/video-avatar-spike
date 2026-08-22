@@ -7,6 +7,7 @@ import { metrics, type CostBreakdown, type FpsSnapshot, type AssetBytes, type La
 import type { RealtimeClient, WebRtcByteStats } from "@/lib/realtime";
 import type { SessionState } from "@/lib/useSession";
 import type { AvatarLoadInfo, MaterialStyle } from "./Avatar";
+import type { AvatarDef } from "@/lib/config";
 
 export type TierOverride = "auto" | QualityTier;
 
@@ -23,6 +24,9 @@ type Props = {
   onTierOverride: (t: TierOverride) => void;
   materialStyle: MaterialStyle;
   onMaterialStyle: (m: MaterialStyle) => void;
+  avatars: AvatarDef[];
+  avatarId: string;
+  onAvatarId: (id: string) => void;
   avatarInfo: AvatarLoadInfo | null;
   onPlayTestClip: () => void;
   testClipPlaying: boolean;
@@ -123,7 +127,7 @@ function Slider({
 }
 
 export function DebugPanel(props: Props) {
-  const { open, onClose, session, lipsync, aliveness, clientRef, deviceProfile, tier, tierOverride, onTierOverride, materialStyle, onMaterialStyle, avatarInfo, onPlayTestClip, testClipPlaying } = props;
+  const { open, onClose, session, lipsync, aliveness, clientRef, deviceProfile, tier, tierOverride, onTierOverride, materialStyle, onMaterialStyle, avatars, avatarId, onAvatarId, avatarInfo, onPlayTestClip, testClipPlaying } = props;
   const [snap, setSnap] = useState<Snapshot | null>(null);
   const [, force] = useState(0);
   const bump = () => force((n) => n + 1);
@@ -329,11 +333,23 @@ export function DebugPanel(props: Props) {
         </Section>
 
         <Section title="Avatar asset">
+          <div className="mb-1.5 flex items-center justify-between gap-2">
+            <span>Model</span>
+            <select value={avatarId} onChange={(e) => onAvatarId(e.target.value)} className="max-w-[200px] rounded border border-line bg-paper px-1.5 py-0.5 text-xs">
+              {avatars.map((a) => (
+                <option key={a.id} value={a.id}>{a.label}</option>
+              ))}
+            </select>
+          </div>
+          <p className="mb-1.5 text-[11px] text-ink-3">{avatars.find((a) => a.id === avatarId)?.note}</p>
           <Row label="Morph convention" value={avatarInfo?.morphConvention ?? "–"} />
-          <Row label="Morph targets / ARKit found" value={avatarInfo ? `${avatarInfo.morphTargetCount} / ${avatarInfo.arkitFound}` : "–"} />
+          <Row label="Morph targets / ARKit / visemes" value={avatarInfo ? `${avatarInfo.morphTargetCount} / ${avatarInfo.arkitFound} / ${avatarInfo.oculusVisemes}` : "–"} />
+          <Row label="Meshes driven" value={avatarInfo?.morphMeshCount ?? "–"} />
           <Row label="Triangles" value={avatarInfo?.triangles.toLocaleString() ?? "–"} />
-          {avatarInfo?.arkitMissing.length ? (
-            <p className="mt-1 text-[11px] text-ink-3">Missing ARKit: {avatarInfo.arkitMissing.join(", ")}</p>
+          {avatarInfo && avatarInfo.oculusVisemes >= 15 ? (
+            <p className="mt-1 text-[11px] text-sage-2">15 authored visemes — driven directly, no ARKit recipe needed.</p>
+          ) : avatarInfo ? (
+            <p className="mt-1 text-[11px] text-ink-3">No viseme set — mouth shapes are synthesised from ARKit recipes.</p>
           ) : null}
         </Section>
 

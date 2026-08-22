@@ -73,4 +73,57 @@ export const PRICING = {
 /** Rough token rates quoted by OpenAI for realtime audio (used only for projections, not billing). */
 export const AUDIO_TOKENS_PER_SECOND = { input: 10, output: 20 } as const;
 
-export const AVATAR_URL = "/avatars/facecap.glb";
+/**
+ * Avatar registry. The morph-mapping layer (lib/morphs.ts) accepts ARKit and Oculus
+ * viseme conventions, so models from different pipelines drop in without code changes.
+ * Switch between them live in the debug panel.
+ */
+export type AvatarDef = {
+  id: string;
+  label: string;
+  url: string;
+  /** True when the GLB already includes shoulders/torso; false adds a procedural bust. */
+  hasBody: boolean;
+  /** Shown in the debug panel. Licence is the gating question for production, not looks. */
+  note: string;
+};
+
+export const AVATARS: AvatarDef[] = [
+  {
+    id: "rpm-brunette",
+    label: "Ready Player Me — stylised human",
+    url: "/avatars/rpm-brunette.glb",
+    hasBody: true,
+    note: "15 authored Oculus visemes + ARKit 52. Best sync of the set. Licence: CC BY-NC 4.0 — NON-COMMERCIAL, spike only.",
+  },
+  {
+    id: "vroid-anime",
+    label: "VRoid — anime, exaggerated mouths",
+    url: "/avatars/vroid-anime.glb",
+    hasBody: true,
+    note: "Five Japanese vowel mouths (A/I/U/E/O), hugely exaggerated (E 75% vs RPM 4%). Closes lips on P/B/M. Licence: VRoid terms, permissive but not CC0.",
+  },
+  {
+    id: "mpfb-cc0",
+    label: "MPFB / MakeHuman — CC0",
+    url: "/avatars/mpfb-cc0.glb",
+    hasBody: true,
+    note: "ARKit 52 + 15 Oculus visemes. Licence: CC0 / CC-BY — the only commercially clean option here.",
+  },
+  {
+    id: "facecap",
+    label: "Face Cap scan — ARKit only (baseline)",
+    url: "/avatars/facecap.glb",
+    hasBody: false,
+    note: "three.js sample scan. No visemes: mouth shapes are synthesised from ARKit. jawOpen 19.7% vs lip shapes ~5% — reads as a hinge. Licence unresolved.",
+  },
+];
+
+export const DEFAULT_AVATAR_ID = AVATARS[0].id;
+
+export function getAvatar(id: string): AvatarDef {
+  return AVATARS.find((a) => a.id === id) ?? AVATARS[0];
+}
+
+/** @deprecated kept so older imports keep compiling */
+export const AVATAR_URL = AVATARS[1].url;

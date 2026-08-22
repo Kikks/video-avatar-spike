@@ -27,7 +27,40 @@ export const OCULUS_VISEMES = [
 ] as const;
 export type OculusViseme = (typeof OCULUS_VISEMES)[number];
 
-export type MorphConvention = "arkit" | "oculus" | "mixed" | "none";
+export type MorphConvention = "arkit" | "oculus" | "mixed" | "vroid" | "none";
+
+/**
+ * VRoid / VRM models name their shapes Fcl_MTH_A, Fcl_EYE_Close_L and so on, and ship
+ * only the five Japanese vowel mouths rather than 15 visemes. Rather than teach every
+ * caller a third vocabulary, we ALIAS those targets onto the canonical names the rest of
+ * the app already speaks — so the aliveness layer and the viseme driver work untouched.
+ *
+ * The vowels are the ones that carry the read anyway, and Fcl_MTH_Close gives VRoid
+ * something the ARKit scan could not do convincingly: actually shut the lips on a P/B/M.
+ */
+const VROID_ALIASES: Record<string, string[]> = {
+  viseme_aa: ["Fcl_MTH_A"],
+  viseme_E: ["Fcl_MTH_E"],
+  viseme_I: ["Fcl_MTH_I"],
+  viseme_O: ["Fcl_MTH_O"],
+  viseme_U: ["Fcl_MTH_U"],
+  viseme_PP: ["Fcl_MTH_Close"],
+  // consonants without a VRoid equivalent borrow the nearest vowel shape
+  viseme_SS: ["Fcl_MTH_I"],
+  viseme_CH: ["Fcl_MTH_U"],
+  viseme_nn: ["Fcl_MTH_Small"],
+  viseme_kk: ["Fcl_MTH_Small"],
+  jawOpen: ["Fcl_MTH_A"],
+  eyeBlinkLeft: ["Fcl_EYE_Close_L", "Fcl_EYE_Close"],
+  eyeBlinkRight: ["Fcl_EYE_Close_R", "Fcl_EYE_Close"],
+  browInnerUp: ["Fcl_BRW_Surprised"],
+  browOuterUpLeft: ["Fcl_BRW_Surprised"],
+  browOuterUpRight: ["Fcl_BRW_Surprised"],
+  mouthSmileLeft: ["Fcl_MTH_Joy"],
+  mouthSmileRight: ["Fcl_MTH_Joy"],
+  eyeWideLeft: ["Fcl_EYE_Surprised"],
+  eyeWideRight: ["Fcl_EYE_Surprised"],
+};
 
 export type MorphBinding = {
   convention: MorphConvention;
@@ -72,8 +105,32 @@ export function createMorphBinding(dictionary: Record<string, number> | undefine
       oculusFound.add(oculus);
     }
   }
-  const convention: MorphConvention =
-    arkitFound.size && oculusFound.size ? "mixed" : arkitFound.size ? "arkit" : oculusFound.size ? "oculus" : "none";
+  // VRoid/VRM: alias its Fcl_* targets onto canonical names, without overwriting anything
+  // the model already provides under a name we recognise.
+  const byRawName = new Map(rawNames.map((n) => [n, dictionary![n]]));
+  let vroidAliased = 0;
+  for (const [canonical, candidates] of Object.entries(VROID_ALIASES)) {
+    if (index.has(canonical)) continue;
+    for (const raw of candidates) {
+      const idx = byRawName.get(raw);
+      if (idx !== undefined) {
+        index.set(canonical, idx);
+        if (canonical.startsWith("viseme_")) oculusFound.add(canonical as OculusViseme);
+        vroidAliased++;
+        break;
+      }
+    }
+  }
+
+  const convention: MorphConvention = vroidAliased
+    ? "vroid"
+    : arkitFound.size && oculusFound.size
+      ? "mixed"
+      : arkitFound.size
+        ? "arkit"
+        : oculusFound.size
+          ? "oculus"
+          : "none";
   return {
     convention,
     index,
