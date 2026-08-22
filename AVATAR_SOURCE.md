@@ -206,3 +206,43 @@ choice of character stops being constrained by whose model happens to have visem
 3. Is the licence usable **commercially**? This eliminated three of the four models here.
 4. Triangle and texture budget for the low tier — MPFB needs decimating at 83.7k triangles.
 5. Load it and look at it. Two of these needed loader fixes before they rendered correctly.
+
+---
+
+# Recommended configuration
+
+Everything below is what the app now defaults to. The debug panel (`` ` ``) overrides all of it.
+
+| Setting | Value | Why |
+|---|---|---|
+| **Avatar** | RocketBox (any of the four) | MIT, 15 authored visemes + ARKit 52, smallest files (624 KB–1.2 MB), best rig measured |
+| **Shape source** | `transcript + audio timing` | Places bilabials **8.9× more densely** inside the right window than outside; the acoustic modes place them at 0.0 |
+| **Text weight** | `0.85` | Swept: 0.40→1.8, 0.65→7.1, 0.85→8.9, 1.00→9.2. Plateaus past 0.85; 1.0 discards the acoustic fallback for 3% |
+| **Material** | `stylised (matte)` | Photoreal at this fidelity reads uncanny; matte reads as a character |
+| **Quality tier** | `auto` | Correctly picks low on mobile; override only to test |
+| Smoothing / release | 0.40 / 0.22 | **Tuned by eye, not swept** — release is deliberately slower than attack so stop closures do not read as chatter |
+| Jaw from energy | 0.18 | Amplitude follow on top of the authored shape |
+
+## What the ranking is actually based on
+
+Two different things, and they are worth separating:
+
+- **The avatar choice is well evidenced.** Morph amplitudes were measured per shape across
+  all eight models, and the licences are documented. RocketBox wins on rig, size and licence
+  simultaneously — there is no trade-off to weigh.
+- **The lipsync mode ranking is well evidenced for *placement*.** Bilabials and sibilants
+  provably land in the right windows in transcript mode and provably do not in the acoustic
+  modes. That is a correctness result, not a taste one.
+- **The smoothing values are not evidenced.** They were set by eye early on, against the
+  facecap scan, and never re-swept for models whose visemes are complete authored poses.
+  If anyone tunes one more thing, tune these.
+
+## What would change the recommendation
+
+- **A non-English deployment.** The grapheme-to-viseme rules are English-only. Another
+  language falls back to the acoustic blend, where RocketBox is still the right avatar but
+  the mode ranking no longer holds.
+- **A licence clearance for something better.** RocketBox is a 2020-era game-engine asset.
+  If budget exists for Character Creator or a commissioned character, the blendshape
+  transfer tool in the sourcing guide above puts the same rig on a better model.
+- **Anyone actually watching it on a phone.** Every judgement here was made on a laptop.

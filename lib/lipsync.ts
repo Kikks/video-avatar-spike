@@ -55,7 +55,11 @@ export const DEFAULT_LIPSYNC_SETTINGS: LipsyncSettings = {
   // "text" degrades to the acoustic blend whenever the transcript is unavailable or has
   // run dry, so it is safe as the default: a live session always has one.
   mode: "text",
-  textWeight: 0.65,
+  // Swept against bilabial placement on the calibration clip: 0.40 -> ratio 1.8,
+  // 0.65 -> 7.1, 0.85 -> 8.9, 1.00 -> 9.2. It plateaus past 0.85, and going all the way to
+  // 1.0 throws away the acoustic anchor that catches a missed onset or a mispronounced
+  // word, for a 3% gain. 0.85 keeps the safety net.
+  textWeight: 0.85,
   smoothing: 0.4,
   release: 0.22,
   gain: 1.0,
