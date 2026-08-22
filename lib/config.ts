@@ -90,39 +90,60 @@ export type AvatarDef = {
 
 export const AVATARS: AvatarDef[] = [
   {
-    id: "rpm-brunette",
-    label: "Ready Player Me — stylised human",
-    url: "/avatars/rpm-brunette.glb",
-    hasBody: true,
-    note: "15 authored Oculus visemes + ARKit 52. Best sync of the set. Licence: CC BY-NC 4.0 — NON-COMMERCIAL, spike only.",
-  },
-  {
     id: "rocketbox-f01",
-    label: "Microsoft RocketBox — MIT",
+    label: "RocketBox — Ada (MIT)",
     url: "/avatars/rocketbox-f01.glb",
     hasBody: true,
-    note: "15 Oculus visemes + ARKit 52 + 48 FACS units. 559 KB. Licence: MIT — usable commercially, 40 diverse adults available.",
+    note: "Microsoft RocketBox, MIT. 15 Oculus visemes + ARKit 52 + 48 FACS units. 1.0 MB.",
+  },
+  {
+    id: "rocketbox-m12",
+    label: "RocketBox — Kene (MIT)",
+    url: "/avatars/rocketbox-m12.glb",
+    hasBody: true,
+    note: "Microsoft RocketBox, MIT. Business dress. Same 15-viseme rig. 624 KB — lightest here.",
+  },
+  {
+    id: "rocketbox-fp02",
+    label: "RocketBox — Zola (MIT)",
+    url: "/avatars/rocketbox-fp02.glb",
+    hasBody: true,
+    note: "Microsoft RocketBox, MIT. Natural hair (alpha-cutout). Same 15-viseme rig. 1.2 MB.",
+  },
+  {
+    id: "rocketbox-m10",
+    label: "RocketBox — Ravi (MIT)",
+    url: "/avatars/rocketbox-m10.glb",
+    hasBody: true,
+    note: "Microsoft RocketBox, MIT. Same 15-viseme rig. 888 KB.",
+  },
+  {
+    id: "rpm-brunette",
+    label: "Ready Player Me — stylised",
+    url: "/avatars/rpm-brunette.glb",
+    hasBody: true,
+    note: "15 authored Oculus visemes + ARKit 52. CC BY-NC 4.0 — NON-COMMERCIAL, spike only.",
   },
   {
     id: "vroid-anime",
     label: "VRoid — anime, exaggerated mouths",
     url: "/avatars/vroid-anime.glb",
     hasBody: true,
-    note: "Five Japanese vowel mouths (A/I/U/E/O), hugely exaggerated (E 75% vs RPM 4%). Closes lips on P/B/M. Licence: VRoid terms, permissive but not CC0.",
+    note: "Five Japanese vowel mouths (A/I/U/E/O), hugely exaggerated. Closes lips on P/B/M. VRoid terms, not CC0.",
   },
   {
     id: "mpfb-cc0",
     label: "MPFB / MakeHuman — CC0",
     url: "/avatars/mpfb-cc0.glb",
     hasBody: true,
-    note: "ARKit 52 + 15 Oculus visemes. Licence: CC0 / CC-BY — the only commercially clean option here.",
+    note: "ARKit 52 + 14 visemes. CC0 / CC-BY. Heaviest at 83.7k triangles.",
   },
   {
     id: "facecap",
     label: "Face Cap scan — ARKit only (baseline)",
     url: "/avatars/facecap.glb",
     hasBody: false,
-    note: "three.js sample scan. No visemes: mouth shapes are synthesised from ARKit. jawOpen 19.7% vs lip shapes ~5% — reads as a hinge. Licence unresolved.",
+    note: "three.js sample scan. No visemes; mouth synthesised from ARKit. jawOpen 19.7% vs lip shapes ~5% — reads as a hinge. Licence unresolved.",
   },
 ];
 

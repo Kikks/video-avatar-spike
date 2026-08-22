@@ -1,16 +1,23 @@
 # Avatar assets
 
-Five models ship in `public/avatars/`, switchable live from the debug panel (press `` ` ``
+Eight models ship in `public/avatars/`, switchable live from the debug panel (press `` ` ``
 → *Avatar asset* → *Model*). They exist so you can judge lip sync by eye against the same
 audio, which is the only way this question gets settled.
 
-| Model | Visemes | Size (gzip) | Tris | Licence | Verdict |
-|---|---|---|---|---|---|
-| **Microsoft RocketBox** `rocketbox-f01.glb` | **15** + ARKit 52 + 48 FACS | 996 KB (599 KB) | 8.7k | **MIT** | **Best option.** Commercially usable, 40 diverse adults, authored rig. Needs a custom conversion — see `tools/rocketbox/`. |
-| **Ready Player Me** `rpm-brunette.glb` | **15 authored** + ARKit 52 | 945 KB (689 KB) | 13.3k | CC BY-NC 4.0 | Great sync, but **non-commercial** — spike only. |
-| **VRoid** `vroid-anime.glb` | 5 vowels, hugely exaggerated | 1.9 MB (0.9 MB) | 40.8k | VRoid terms, not CC0 | Most *readable* mouth. Anime styling. |
-| **MPFB / MakeHuman** `mpfb-cc0.glb` | 14 + ARKit 52 | 3.0 MB (1.9 MB) | 83.7k | CC0 / CC-BY | Clean licence, but heaviest by far. |
-| **Face Cap scan** `facecap.glb` | none (ARKit only) | 304 KB (201 KB) | 8.0k | unresolved | Baseline. Reads as a hinge — see below. |
+| Model | Visemes | Size (gzip) | Tris | Licence |
+|---|---|---|---|---|
+| **RocketBox — Ada** `rocketbox-f01.glb` | **15** + ARKit 52 + 48 FACS | 1.0 MB (599 KB) | 8.7k | **MIT** |
+| **RocketBox — Kene** `rocketbox-m12.glb` | same rig | **624 KB** | 6.7k | **MIT** |
+| **RocketBox — Zola** `rocketbox-fp02.glb` | same rig | 1.2 MB | 9.9k | **MIT** |
+| **RocketBox — Ravi** `rocketbox-m10.glb` | same rig | 888 KB | 6.7k | **MIT** |
+| Ready Player Me `rpm-brunette.glb` | 15 + ARKit 52 | 945 KB (689 KB) | 13.3k | CC BY-NC 4.0 |
+| VRoid `vroid-anime.glb` | 5 vowels, exaggerated | 1.9 MB (0.9 MB) | 40.8k | VRoid terms |
+| MPFB / MakeHuman `mpfb-cc0.glb` | 14 + ARKit 52 | 3.0 MB (1.9 MB) | 83.7k | CC0 / CC-BY |
+| Face Cap scan `facecap.glb` | none (ARKit only) | 304 KB (201 KB) | 8.0k | unresolved |
+
+**RocketBox is the recommendation**: MIT, the best rig, the smallest files, and 36 more
+adults available through the one-command pipeline in [`tools/rocketbox/`](tools/rocketbox/).
+The four here were picked off the contact sheet for visible variety.
 
 ## Why the original scan syncs badly — measured, not guessed
 

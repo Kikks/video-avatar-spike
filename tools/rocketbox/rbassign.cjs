@@ -10,13 +10,20 @@ const fs = require('fs');
   const doc = await io.read(glbIn);
   const root = doc.getRoot();
 
-  const tex = (file) => doc.createTexture(file).setImage(fs.readFileSync(`${texDir}/${file}`)).setMimeType('image/png');
-  const bodyTex = tex('body.png'), headTex = tex('head.png'), opaTex = tex('opacity.png');
+  // Not every RocketBox avatar has an alpha-cutout (hair/lash) mesh, so opacity.png
+  // is optional; several have no separate head texture either.
+  const tex = (file) => {
+    const path = `${texDir}/${file}`;
+    if (!fs.existsSync(path)) return null;
+    return doc.createTexture(file).setImage(fs.readFileSync(path)).setMimeType('image/png');
+  };
+  const bodyTex = tex('body.png'), headTex = tex('head.png') || tex('body.png'), opaTex = tex('opacity.png');
 
   // FBX2glTF collapsed f001_head into f001_body, so the head primitive renders with the
   // body's UV set and texture. Rebuild one material per primitive, keyed by which
   // primitive actually carries the facial morph deltas.
   const mkMat = (name, texture, mask) => {
+    if (!texture) return null;
     const m = doc.createMaterial(name)
       .setBaseColorTexture(texture)
       .setBaseColorFactor([1, 1, 1, 1])
@@ -40,10 +47,19 @@ const fs = require('fs');
         }
         return false;
       });
-      const wasMask = prim.getMaterial()?.getAlphaMode() === 'MASK';
-      const chosen = wasMask ? matOpa : morphMoves ? matHead : matBody;
+      // Key off the ORIGINAL material name, which FBX2glTF does preserve
+      // (<prefix>_body / _head / _opacity). Morph deltas alone are not enough: hair and
+      // eyelash meshes deform with the face too, so they would be handed the skin texture.
+      const origName = (prim.getMaterial()?.getName() || '').toLowerCase();
+      let chosen;
+      if (origName.includes('opacity')) chosen = matOpa;
+      else if (origName.includes('head')) chosen = matHead;
+      else if (origName.includes('body')) chosen = matBody;
+      else chosen = morphMoves ? matHead : matBody;      // fall back to the morph heuristic
+      chosen = chosen || matBody || matHead;
+      if (!chosen) { console.log('  no texture available; leaving material as-is'); continue; }
       prim.setMaterial(chosen);
-      console.log(`  prim verts=${prim.getAttribute('POSITION').getCount()} -> ${chosen.getName()}`);
+      console.log(`  prim verts=${prim.getAttribute('POSITION').getCount()} mat="${origName}" -> ${chosen.getName()}`);
     }
   }
   await io.write(glbOut, doc);
