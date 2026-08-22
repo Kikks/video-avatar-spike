@@ -8,7 +8,7 @@ import { SessionControls } from "@/components/SessionControls";
 import { TranscriptPanel } from "@/components/TranscriptPanel";
 import { Aliveness } from "@/lib/aliveness";
 import { detectDeviceProfile, TIER_SETTINGS, type DeviceProfile, type QualityTier } from "@/lib/deviceTier";
-import { AVATARS, DEFAULT_AVATAR_ID, getAvatar } from "@/lib/config";
+import { AVATARS, DEFAULT_AVATAR_ID, getAvatar, TEST_CLIPS, DEFAULT_TEST_CLIP_ID } from "@/lib/config";
 import type { EvaluationResponse } from "@/lib/evaluation";
 import { LipsyncDriver } from "@/lib/lipsync";
 import { metrics } from "@/lib/metrics";
@@ -21,8 +21,6 @@ const AvatarScene = dynamic(() => import("@/components/AvatarScene").then((m) =>
   loading: () => <div className="stage-bg absolute inset-0" aria-hidden />,
 });
 
-const TEST_CLIP_URL = "/test/sample.m4a";
-
 type EvalState = { loading: boolean; result: EvaluationResponse | null; error: string | null };
 
 export default function Page() {
@@ -33,6 +31,7 @@ export default function Page() {
   const [tierOverride, setTierOverride] = useState<TierOverride>("auto");
   const [materialStyle, setMaterialStyle] = useState<MaterialStyle>("stylised");
   const [avatarId, setAvatarId] = useState(DEFAULT_AVATAR_ID);
+  const [clipId, setClipId] = useState(DEFAULT_TEST_CLIP_ID);
   const [debugOpen, setDebugOpen] = useState(false);
   const [avatarInfo, setAvatarInfo] = useState<AvatarLoadInfo | null>(null);
   const [evalState, setEvalState] = useState<EvalState>({ loading: false, result: null, error: null });
@@ -57,6 +56,7 @@ export default function Page() {
   const tierSettings = TIER_SETTINGS[tier];
   const scenario = getScenario(scenarioId) ?? SCENARIOS[0];
   const avatar = getAvatar(avatarId);
+  const testClip = TEST_CLIPS.find((c) => c.id === clipId) ?? TEST_CLIPS[0];
 
   const session = useSession({ scenarioId, audioRef, lipsync, tier, deviceProfile });
   const { state } = session;
@@ -139,8 +139,13 @@ export default function Page() {
     }
     lipsync.ensure();
     lipsync.attachElement(el);
+    // Feed the clip's known script to the text cursor, so "text" mode can be judged
+    // offline exactly as it behaves live (where the script arrives as transcript deltas).
+    lipsync.textCursor.reset();
+    if (testClip.transcript) lipsync.textCursor.append(testClip.transcript);
     el.onended = () => {
       lipsync.detachSource();
+      lipsync.textCursor.reset();
       setTestClipPlaying(false);
     };
     void el.play().then(() => setTestClipPlaying(true)).catch(() => setTestClipPlaying(false));
@@ -252,7 +257,7 @@ export default function Page() {
 
       {/* Playback element for the remote track. Kept in the DOM, not visible. */}
       <audio ref={audioRef} autoPlay playsInline className="hidden" />
-      <audio ref={testAudioRef} src={TEST_CLIP_URL} preload="none" playsInline className="hidden" />
+      <audio ref={testAudioRef} src={testClip.url} preload="none" playsInline className="hidden" />
 
       <DebugPanel
         open={debugOpen}
@@ -270,6 +275,9 @@ export default function Page() {
         avatars={AVATARS}
         avatarId={avatarId}
         onAvatarId={setAvatarId}
+        clips={TEST_CLIPS}
+        clipId={clipId}
+        onClipId={(id) => { const el = testAudioRef.current; if (el) { el.pause(); el.currentTime = 0; } lipsync.detachSource(); setTestClipPlaying(false); setClipId(id); }}
         avatarInfo={avatarInfo}
         onPlayTestClip={toggleTestClip}
         testClipPlaying={testClipPlaying}

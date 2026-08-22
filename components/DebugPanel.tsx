@@ -7,7 +7,7 @@ import { metrics, type CostBreakdown, type FpsSnapshot, type AssetBytes, type La
 import type { RealtimeClient, WebRtcByteStats } from "@/lib/realtime";
 import type { SessionState } from "@/lib/useSession";
 import type { AvatarLoadInfo, MaterialStyle } from "./Avatar";
-import type { AvatarDef } from "@/lib/config";
+import type { AvatarDef, TestClip } from "@/lib/config";
 
 export type TierOverride = "auto" | QualityTier;
 
@@ -27,6 +27,9 @@ type Props = {
   avatars: AvatarDef[];
   avatarId: string;
   onAvatarId: (id: string) => void;
+  clips: TestClip[];
+  clipId: string;
+  onClipId: (id: string) => void;
   avatarInfo: AvatarLoadInfo | null;
   onPlayTestClip: () => void;
   testClipPlaying: boolean;
@@ -127,7 +130,7 @@ function Slider({
 }
 
 export function DebugPanel(props: Props) {
-  const { open, onClose, session, lipsync, aliveness, clientRef, deviceProfile, tier, tierOverride, onTierOverride, materialStyle, onMaterialStyle, avatars, avatarId, onAvatarId, avatarInfo, onPlayTestClip, testClipPlaying } = props;
+  const { open, onClose, session, lipsync, aliveness, clientRef, deviceProfile, tier, tierOverride, onTierOverride, materialStyle, onMaterialStyle, avatars, avatarId, onAvatarId, clips, clipId, onClipId, avatarInfo, onPlayTestClip, testClipPlaying } = props;
   const [snap, setSnap] = useState<Snapshot | null>(null);
   const [, force] = useState(0);
   const bump = () => force((n) => n + 1);
@@ -245,18 +248,24 @@ export function DebugPanel(props: Props) {
               className="rounded border border-line bg-paper px-1.5 py-0.5 text-xs"
             >
               <option value="blend">vowel-space blend</option>
+              <option value="text">transcript + audio timing</option>
               <option value="classifier">wawa classifier</option>
             </select>
           </div>
           <p className="mb-1 text-[11px] text-ink-3">
             {ls.mode === "blend"
               ? "Blends mouth shapes from F1/F2 energy. Continuous and co-articulated."
-              : "wawa-lipsync's 15-way winner-take-all. Returns viseme_E for ~62% of speaking frames."}
+              : ls.mode === "text"
+                ? "Shape identity from the streamed transcript, timing from energy onsets. Live sessions only — a local clip has no transcript."
+                : "wawa-lipsync's 15-way winner-take-all. Returns viseme_E for ~75% of speaking frames."}
           </p>
           <Slider label="Smoothing (attack, per frame @60)" value={ls.smoothing} min={0.05} max={0.9} step={0.01} onChange={(v) => { ls.smoothing = v; bump(); }} />
           <Slider label="Release (decay to rest)" value={ls.release} min={0.05} max={0.9} step={0.01} onChange={(v) => { ls.release = v; bump(); }} />
           <Slider label="Gain" value={ls.gain} min={0.2} max={2.5} step={0.05} onChange={(v) => { ls.gain = v; bump(); }} />
           <Slider label="Silence threshold" value={ls.threshold} min={0} max={0.15} step={0.005} onChange={(v) => { ls.threshold = v; bump(); }} />
+          {ls.mode === "text" && (
+            <Slider label="Text weight (vs acoustic)" value={ls.textWeight} min={0} max={1} step={0.05} onChange={(v) => { ls.textWeight = v; bump(); }} />
+          )}
           <Slider label="Jaw from energy" value={ls.jawFromEnergy} min={0} max={0.8} step={0.01} onChange={(v) => { ls.jawFromEnergy = v; bump(); }} />
           <Row label="Source / viseme / energy" value={snap ? `${snap.source} / ${snap.viseme} / ${snap.energy.toFixed(2)}` : "–"} />
           <div className="mt-1.5 grid grid-cols-[auto_1fr] items-center gap-x-2 gap-y-0.5">
@@ -272,6 +281,15 @@ export function DebugPanel(props: Props) {
               );
             })}
           </div>
+          <div className="mt-2 flex items-center justify-between gap-2">
+            <span>Test clip</span>
+            <select value={clipId} onChange={(e) => onClipId(e.target.value)} className="max-w-[210px] rounded border border-line bg-paper px-1.5 py-0.5 text-xs">
+              {clips.map((c) => (
+                <option key={c.id} value={c.id}>{c.label}</option>
+              ))}
+            </select>
+          </div>
+          <p className="mb-1 text-[11px] text-ink-3">{clips.find((c) => c.id === clipId)?.note}</p>
           <button
             type="button"
             onClick={onPlayTestClip}

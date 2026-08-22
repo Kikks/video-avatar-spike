@@ -15,6 +15,7 @@
  */
 import { Lipsync } from "wawa-lipsync";
 import type { ArkitShape } from "./morphs";
+import { TextVisemeCursor } from "./textVisemes";
 
 /**
  * Module scope on purpose: the browser allows exactly one MediaElementAudioSourceNode
@@ -30,11 +31,13 @@ export type VisemeName = (typeof VISEME_NAMES)[number];
  *  - "classifier": wawa-lipsync's own 15-way decision, one winner per frame.
  *  - "blend": our vowel-space blend (default). See computeVowelSpace below for why.
  */
-export type LipsyncMode = "classifier" | "blend";
+export type LipsyncMode = "classifier" | "blend" | "text";
 
 export type LipsyncSettings = {
   enabled: boolean;
   mode: LipsyncMode;
+  /** In "text" mode, how much the transcript overrides the acoustic estimate (0..1). */
+  textWeight: number;
   /** Per-frame lerp factor at 60 fps while a shape is opening (attack). Brief: 0.3-0.5. */
   smoothing: number;
   /** Per-frame lerp factor at 60 fps while a shape is closing (release / decay to rest). */
@@ -49,7 +52,10 @@ export type LipsyncSettings = {
 
 export const DEFAULT_LIPSYNC_SETTINGS: LipsyncSettings = {
   enabled: true,
-  mode: "blend",
+  // "text" degrades to the acoustic blend whenever the transcript is unavailable or has
+  // run dry, so it is safe as the default: a live session always has one.
+  mode: "text",
+  textWeight: 0.65,
   smoothing: 0.4,
   release: 0.22,
   gain: 1.0,
@@ -111,6 +117,9 @@ export function lerpFrameRate(current: number, target: number, k60: number, dt: 
   return current + (target - current) * alpha;
 }
 
+/** English runs about 4 syllables per second in conversational speech. */
+const NOMINAL_SYLLABLES_PER_SEC = 4;
+
 const clamp01 = (v: number) => (v < 0 ? 0 : v > 1 ? 1 : v);
 
 export class LipsyncDriver {
@@ -143,6 +152,13 @@ export class LipsyncDriver {
   private hfRange = { lo: 0.01, hi: 0.15 };
   private prevEnergy = 0;
   private closureUntil = 0;
+  /** Expected shapes from the streamed transcript; timing comes from the audio. */
+  readonly textCursor = new TextVisemeCursor();
+  private envSlow = 0;
+  private envFast = 0;
+  private lastSyllableAt = 0;
+  private speakingMs = 0;
+  syllableCount = 0;
 
   get audioContext() {
     return this.ctx;
@@ -266,7 +282,38 @@ export class LipsyncDriver {
     const raw = String(this.lip.viseme).replace("viseme_", "") as VisemeName;
     f.viseme = (VISEME_NAMES as readonly string[]).includes(raw) ? raw : "sil";
 
-    const targets = s.mode === "blend" ? this.blendTargets(f, speaking, now, dt) : this.classifierTargets(f, speaking);
+    // Syllable clock: a fast envelope crossing above a slower one is an onset. This is
+    // what advances the transcript cursor, so timing stays with the audio.
+    this.envFast += (f.energy - this.envFast) * (1 - Math.exp(-dt * 30));
+    this.envSlow += (f.energy - this.envSlow) * (1 - Math.exp(-dt * 4));
+    // Tuned against a 40s reference clip: the first threshold found ~1.1 onsets/sec where
+    // English runs at 3-5, so the transcript cursor consumed the script at a third of
+    // speaking rate and drifted further behind with every sentence.
+    const onset =
+      speaking &&
+      this.envFast > this.envSlow * 1.1 + 0.02 &&
+      now - this.lastSyllableAt > 95;
+    if (speaking) this.speakingMs += dt * 1000;
+    if (onset) {
+      this.lastSyllableAt = now;
+      this.syllableCount++;
+      if (s.mode === "text") {
+        // Drift correction. Onset detection is never exactly right, and an error that
+        // accumulates means showing the mouth shape for the wrong syllable — an identity
+        // error, which is the very thing the transcript is here to fix. Elapsed speaking
+        // time gives a second, independent estimate of how far in we should be; if the two
+        // disagree by more than a couple of syllables, believe the clock.
+        const expected = (this.speakingMs / 1000) * NOMINAL_SYLLABLES_PER_SEC;
+        const ahead = this.textCursor.nucleiConsumed - expected;
+        if (ahead < 2.5) this.textCursor.advanceSyllable(now);
+        if (ahead < -2.5) this.textCursor.advanceSyllable(now);   // catch up
+      }
+    }
+
+    let targets: Partial<Record<VisemeName, number>>;
+    if (s.mode === "classifier") targets = this.classifierTargets(f, speaking);
+    else if (s.mode === "text") targets = this.textTargets(f, speaking, now, dt);
+    else targets = this.blendTargets(f, speaking, now, dt);
     for (const name of VISEME_NAMES) {
       const target = targets[name] ?? 0;
       const cur = f.weights[name];
@@ -281,6 +328,40 @@ export class LipsyncDriver {
   private classifierTargets(f: LipsyncFrame, speaking: boolean): Partial<Record<VisemeName, number>> {
     const out: Partial<Record<VisemeName, number>> = {};
     if (speaking && f.viseme !== "sil") out[f.viseme] = f.energy;
+    return out;
+  }
+
+  /**
+   * Transcript-driven shapes, timed by the audio.
+   *
+   * The acoustic blend supplies a base (and the whole answer when the transcript has run
+   * out or drifted), and the shape the text says we should be making is mixed on top at
+   * `textWeight`. Errors therefore degrade to "the acoustic guess" rather than to a stall,
+   * and the two cues text is uniquely good at — lips meeting on p/b/m, rounding on oo/oh —
+   * arrive from the text instead of being guessed from a spectrum that cannot see them.
+   */
+  private textTargets(
+    f: LipsyncFrame,
+    speaking: boolean,
+    now: number,
+    dt: number
+  ): Partial<Record<VisemeName, number>> {
+    const acoustic = this.blendTargets(f, speaking, now, dt);
+    if (!speaking) return acoustic;
+    const expected = this.textCursor.current(now);
+    if (!expected) return acoustic;
+
+    const w = Math.min(1, Math.max(0, this.settings.textWeight));
+    const out: Partial<Record<VisemeName, number>> = {};
+    for (const name of VISEME_NAMES) out[name] = (acoustic[name] ?? 0) * (1 - w);
+    // A closure is a closure: do not let the acoustic estimate hold the mouth open
+    // underneath a p/b/m the text told us about.
+    if (expected.viseme === "PP" || expected.viseme === "sil") {
+      for (const name of VISEME_NAMES) out[name] = (out[name] ?? 0) * 0.25;
+    }
+    if (expected.viseme !== "sil") {
+      out[expected.viseme] = (out[expected.viseme] ?? 0) + Math.max(f.energy, 0.35) * w;
+    }
     return out;
   }
 
@@ -354,6 +435,8 @@ export class LipsyncDriver {
   }
 
   private resetState() {
+    this.speakingMs = 0;
+    this.textCursor.reset();
     const f = this.frame;
     for (const name of VISEME_NAMES) f.weights[name] = 0;
     f.energy = 0;

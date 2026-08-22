@@ -207,6 +207,10 @@ export function useSession(opts: {
           const id = ev.item_id as string;
           currentAssistantItem.current = id;
           const delta = (ev.delta as string) ?? "";
+          // Feed the character's own words to the lipsync driver. The API gives no phoneme
+          // timings, but it does give the text — which is exactly the half (identity) that
+          // spectral analysis gets wrong. Timing still comes from the audio.
+          lipsync.textCursor.append(delta);
           upsertTranscript(id, "assistant", (e) => ({ ...e, text: e.text + delta }));
           break;
         }
@@ -222,6 +226,9 @@ export function useSession(opts: {
         case "input_audio_buffer.speech_stopped":
           patch({ userSpeaking: false });
           break;
+        case "response.created":
+          lipsync.textCursor.reset();
+          break;
         case "output_audio_buffer.started":
           patch({ assistantSpeaking: true });
           break;
@@ -229,6 +236,7 @@ export function useSession(opts: {
           patch({ assistantSpeaking: false });
           break;
         case "output_audio_buffer.cleared": {
+          lipsync.textCursor.reset();   // barge-in: the rest of that sentence is never spoken
           patch({ assistantSpeaking: false });
           const id = currentAssistantItem.current;
           if (id) upsertTranscript(id, "assistant", (e) => ({ ...e, interrupted: true }));
@@ -242,7 +250,7 @@ export function useSession(opts: {
         }
       }
     },
-    [logEvent, patch, upsertTranscript]
+    [logEvent, patch, upsertTranscript, lipsync]
   );
 
   const finish = useCallback(

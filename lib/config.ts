@@ -149,6 +149,50 @@ export const AVATARS: AvatarDef[] = [
 
 export const DEFAULT_AVATAR_ID = AVATARS[0].id;
 
+/**
+ * Local clips for driving the lipsync pipeline with no API session. The OpenAI TTS ones
+ * are what you should judge by: macOS `say` is flat and robotic, which makes the mouth
+ * look worse than it is and hides timing problems. They are kept for comparison.
+ */
+export type TestClip = {
+  id: string;
+  label: string;
+  url: string;
+  note: string;
+  /**
+   * What the clip actually says. Lets "text" mode be exercised offline: a live session
+   * gets this from response.output_audio_transcript.delta, and here we already know it.
+   */
+  transcript?: string;
+};
+
+export const TEST_CLIPS: TestClip[] = [
+  {
+    id: "verse-narrator",
+    label: "TTS · calibration (verse)",
+    url: "/test/tts-verse-narrator.mp3",
+    note: "40s. Deliberately walks every mouth shape: bilabials, sibilants, round/wide/open vowels, plosives. Use this one to judge.",
+    transcript:
+      "This recording exists to test lip synchronisation, so it deliberately works through a wide range of mouth shapes. Peter picked a peck of pickled peppers, pressing both lips firmly together. She sells seashells by the seashore, a sibilant stretch of sustained fricatives. Round vowels follow: who knew, too soon, blue moon, good food. Then the wide ones: see me eat these evenly, keeping the lips spread. Open vowels next: father parked the car, and the harsh alarm sounded. Finally some plosives to close on: bad dog, big bag, quick kick, top tap.",
+  },
+  { id: "coral-support", label: "TTS · warm agent (coral)", url: "/test/tts-coral-support.mp3", note: "34s. Upbeat contact-centre agent.",
+    transcript:
+      "Hi there, thanks so much for holding, I really appreciate your patience. I've pulled up your account now and I can see exactly what happened with that order. It looks like the payment went through on Tuesday, but the warehouse flagged it for a stock check, and unfortunately nobody followed up after that. That's on us, and I'm sorry you've had to chase it. Here's what I'd like to do. I'm going to release it right now, mark it as priority dispatch, and email you a tracking number before we hang up. Does that work for you, or would you rather I arrange a refund instead?" },
+  { id: "ash-frustrated", label: "TTS · frustrated (ash)", url: "/test/tts-ash-frustrated.mp3", note: "37s. Clipped, sharp consonants, rising frustration.",
+    transcript:
+      "No, look, I've explained this three times already. The internet drops out every single evening, right around seven, and it stays down until about eleven. I work from home. I've missed two client calls this week because of it. The first person I spoke to promised an engineer would come out on Thursday. Nobody came. The second one told me it had been escalated, whatever that means, and I've heard absolutely nothing since. So please don't ask me to restart the router again. I need somebody to actually take ownership of this and tell me what happens next." },
+  { id: "cedar-exec", label: "TTS · exec (cedar)", url: "/test/tts-cedar-exec.mp3", note: "31s. Low register, deliberate pacing.",
+    transcript:
+      "Right, you've got about two minutes, so let's make them count. We run roughly sixty vehicles out of two depots, and dispatch is still coordinated on spreadsheets and a group chat, which works until it doesn't. Where it hurts is the last mile. We're seeing maybe a dozen late deliveries a week, and two of our retail contracts carry penalty clauses, so that comes straight off the margin. We did trial a tracking app about eighteen months ago. The drivers hated it, adoption collapsed inside a month, and I'm not putting them through that again without a very good reason. So tell me what's different about yours." },
+  { id: "sage-newhire", label: "TTS · easy-going (sage)", url: "/test/tts-sage-newhire.mp3", note: "38s. Relaxed and conversational.",
+    transcript:
+      "Oh hi, yes, hopefully you can help me with something small. I ordered a pair of running shoes last week, size forty-three, and the tracking page has just been saying processing ever since. It's not urgent exactly, but I'm travelling next Wednesday and I'd hate for it to turn up while I'm away and end up sitting in a depot somewhere. So really I just wanted to check whether it's actually shipped yet, and roughly when it might arrive. And if it looks like it'll be close, is there any way to hold it until I'm back? No rush, take your time." },
+  { id: "say-sample", label: "macOS say (original)", url: "/test/sample.m4a", note: "17s. Flat and robotic — kept for comparison only." },
+  { id: "say-l2", label: "macOS say · learner line", url: "/test/l2.m4a", note: "9s." },
+];
+
+export const DEFAULT_TEST_CLIP_ID = TEST_CLIPS[0].id;
+
 export function getAvatar(id: string): AvatarDef {
   return AVATARS.find((a) => a.id === id) ?? AVATARS[0];
 }
