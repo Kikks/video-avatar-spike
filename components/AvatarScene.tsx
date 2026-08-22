@@ -87,7 +87,7 @@ function Studio({ resolution, shadows }: { resolution: number; shadows: boolean 
 
 export function AvatarScene({ lipsync, aliveness, tier, tierSettings, materialStyle, onAvatarLoaded, className }: Props) {
   return (
-    <div className={`stage-bg relative ${className ?? ""}`}>
+    <div className={`stage-bg ${className ?? "relative h-full w-full"}`}>
       <Canvas
         dpr={[1, tierSettings.dprCap]}
         shadows={tierSettings.shadows}

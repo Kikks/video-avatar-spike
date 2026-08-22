@@ -1,8 +1,9 @@
 "use client";
-import { useGLTF } from "@react-three/drei";
-import { useFrame } from "@react-three/fiber";
+import { useFrame, useLoader } from "@react-three/fiber";
 import { useEffect, useMemo, useRef } from "react";
 import * as THREE from "three";
+import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
+import { MeshoptDecoder } from "three/examples/jsm/libs/meshopt_decoder.module.js";
 import type { Aliveness } from "@/lib/aliveness";
 import { AVATAR_URL } from "@/lib/config";
 import type { TierSettings } from "@/lib/deviceTier";
@@ -21,6 +22,16 @@ export type AvatarLoadInfo = {
   triangles: number;
   meshes: string[];
   decodeMs: number | null;
+};
+
+/**
+ * three's own GLTFLoader + bundled meshopt decoder. drei's useGLTF pulls the loader
+ * and decoder from three-stdlib, whose meshopt decoder is older than the codec
+ * gltf-transform now emits; it decoded our re-encoded GLB to all-zero positions
+ * (silently). Using the decoder that ships with this exact three version avoids that.
+ */
+const extendLoader = (loader: GLTFLoader) => {
+  loader.setMeshoptDecoder(MeshoptDecoder);
 };
 
 /** Normalised head height in scene units; the camera and bust are tuned for this. */
@@ -72,7 +83,13 @@ function buildRig(scene: THREE.Group): Rig {
   }
 
   // Normalise scale/position: height -> HEAD_HEIGHT, neck base -> NECK_BASE_Y, centred on x/z.
-  const box = new THREE.Box3().setFromObject(scene);
+  // Reset first so this is idempotent (React StrictMode runs useMemo twice in dev), and
+  // measure precisely from vertex positions: geometry bounding boxes include morph-target
+  // deltas and would inflate the box several times over.
+  scene.scale.setScalar(1);
+  scene.position.set(0, 0, 0);
+  scene.updateMatrixWorld(true);
+  const box = new THREE.Box3().setFromObject(scene, true);
   const size = new THREE.Vector3();
   box.getSize(size);
   const scale = size.y > 0 ? HEAD_HEIGHT / size.y : 1;
@@ -124,7 +141,9 @@ function buildRig(scene: THREE.Group): Rig {
 
   const binding = createMorphBinding(headMesh?.morphTargetDictionary);
   const glbEntry = (performance.getEntriesByType("resource") as PerformanceResourceTiming[]).find((r) => r.name.endsWith(".glb"));
-  const decodeMs = glbEntry ? Math.max(0, performance.now() - glbEntry.responseEnd) : null;
+  const sinceDownload = glbEntry ? performance.now() - glbEntry.responseEnd : null;
+  // Only meaningful right after the download (HMR re-mounts would otherwise inflate it).
+  const decodeMs = sinceDownload !== null && sinceDownload < 30_000 ? Math.max(0, sinceDownload) : null;
   return {
     head: headMesh,
     binding,
@@ -154,7 +173,7 @@ type Props = {
 };
 
 export function Avatar({ lipsync, aliveness, materialStyle, tierSettings, onLoaded }: Props) {
-  const gltf = useGLTF(AVATAR_URL, false, true);
+  const gltf = useLoader(GLTFLoader, AVATAR_URL, extendLoader);
   const rig = useMemo(() => buildRig(gltf.scene), [gltf.scene]);
   const pivot = useRef<THREE.Group>(null);
   const bust = useRef<THREE.Group>(null);
@@ -164,6 +183,11 @@ export function Avatar({ lipsync, aliveness, materialStyle, tierSettings, onLoad
   useEffect(() => {
     metrics.glbDecodeMs = rig.info.decodeMs;
     onLoaded?.(rig.info);
+    if (process.env.NODE_ENV !== "production") {
+      // Dev-only handle for poking at the rig from the console.
+      (window as unknown as { __avatar?: unknown }).__avatar = { rig, scene: gltf.scene };
+      console.log("[avatar] loaded", rig.info);
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [rig]);
 
@@ -174,13 +198,16 @@ export function Avatar({ lipsync, aliveness, materialStyle, tierSettings, onLoad
     if (!skin) return;
     skin.metalness = 0;
     if (materialStyle === "textured") {
+      // The scan albedo as shipped: a neutral grey "clay" sculpt.
       skin.roughness = 0.58;
       skin.envMapIntensity = 1.0;
-      skin.color.set("#ffffff");
+      skin.color.setRGB(1, 1, 1);
     } else {
-      skin.roughness = 0.9;
-      skin.envMapIntensity = 0.55;
-      skin.color.set("#f6d9c6");
+      // Warm it up: the albedo is ~50 % grey, so a >1 multiplier lifts it into a soft,
+      // matte skin tone rather than a mannequin. Deliberately not photoreal.
+      skin.roughness = 0.86;
+      skin.envMapIntensity = 0.6;
+      skin.color.setRGB(1.62, 1.28, 1.1);
     }
     if (skin.map) {
       skin.map.anisotropy = tierSettings.anisotropy;
@@ -244,7 +271,7 @@ export function Avatar({ lipsync, aliveness, materialStyle, tierSettings, onLoad
       <group ref={bust}>
         <mesh position={[0, NECK_BASE_Y - 0.075, -0.01]} castShadow={tierSettings.shadows} receiveShadow={tierSettings.shadows}>
           <cylinderGeometry args={[0.085, 0.1, 0.17, 24]} />
-          <meshStandardMaterial color="#e4bfa6" roughness={0.75} metalness={0} />
+          <meshStandardMaterial color="#cfa890" roughness={0.85} metalness={0} />
         </mesh>
         <mesh position={[0, NECK_BASE_Y - 0.46, -0.03]} scale={[1, 0.5, 0.62]} castShadow={tierSettings.shadows} receiveShadow={tierSettings.shadows}>
           <sphereGeometry args={[0.46, 48, 24]} />
@@ -258,4 +285,4 @@ export function Avatar({ lipsync, aliveness, materialStyle, tierSettings, onLoad
   );
 }
 
-useGLTF.preload(AVATAR_URL, false, true);
+useLoader.preload(GLTFLoader, AVATAR_URL, extendLoader);
