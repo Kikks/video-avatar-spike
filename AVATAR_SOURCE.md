@@ -1,25 +1,59 @@
-# Avatar asset
+# Avatar assets
 
-## What is in the repo
+Four models ship in `public/avatars/`, switchable live from the debug panel (press `` ` ``
+→ *Avatar asset* → *Model*). They exist so you can judge lip sync by eye against the same
+audio, which is the only way this question gets settled.
 
-`public/avatars/facecap.glb` — a head-and-neck scan with the full ARKit 52-blendshape set.
+| Model | Visemes | Size (gzip) | Tris | Licence | Verdict |
+|---|---|---|---|---|---|
+| **Ready Player Me** `rpm-brunette.glb` | **15 authored** + ARKit 52 | 945 KB (689 KB) | 13.3k | **CC BY-NC 4.0** | Best sync. Non-commercial — spike only. |
+| **VRoid** `vroid-anime.glb` | 5 vowels, hugely exaggerated | 1.9 MB (0.9 MB) | 40.8k | VRoid terms, not CC0 | Most *readable* mouth. Anime styling. |
+| **MPFB / MakeHuman** `mpfb-cc0.glb` | 14 + ARKit 52 | 3.0 MB (1.9 MB) | 83.7k | **CC0 / CC-BY** | Only commercially clean option here. Heaviest. |
+| **Face Cap scan** `facecap.glb` | none (ARKit only) | 304 KB (201 KB) | 8.0k | unresolved | Baseline. Reads as a hinge — see below. |
 
-| | |
-|---|---|
-| **Source file** | `examples/models/gltf/facecap.glb` from the [three.js repository](https://github.com/mrdoob/three.js) (`dev` branch, fetched 2026-08-22) |
-| **Original author** | Credited in `webgl_morphtargets_face.html` as *"model by Face Cap"* → [bannaflak.com/face-cap](https://www.bannaflak.com/face-cap). Face Cap is an iOS facial-capture app; this is one of its export samples. |
-| **Licence** | **Unresolved — see the warning below.** |
-| **Size (as shipped here)** | 311,328 bytes on disk; **201 KB transferred** (gzip, measured in the browser) |
-| **Size (upstream original)** | 332,808 bytes |
-| **Triangles** | **8,042** total |
-| **Meshes** | 4: `mesh_2` head (5,032 tris, **52 morph targets**), `mesh_0`/`mesh_1` eyes (960 tris each), `mesh_3` teeth (1,090 tris) |
-| **Texture** | one 1024×1024 base-colour map, WebP, 22.7 KB. No normal/roughness/AO maps. |
-| **Compression** | `EXT_meshopt_compression` + `KHR_mesh_quantization` (geometry), `EXT_texture_webp` (texture) |
-| **Draw calls** | 9 at high tier (includes the shadow pass), 6 at low tier |
+## Why the original scan syncs badly — measured, not guessed
 
-Comfortably inside the brief's budget (< 5 MB, 1K texture, tens of thousands of triangles).
+Facial morph amplitude, as a percentage of head height (`jawOpen` = how far the furthest
+vertex travels at full influence):
 
-## ⚠️ Licence is NOT cleared for production
+| Shape | Face Cap scan | Ready Player Me |
+|---|---|---|
+| `jawOpen` / open-close axis | **19.74%** | — |
+| `mouthFunnel` | 6.70% | — |
+| `mouthPucker` | 5.61% | — |
+| `mouthPress_L` | 5.10% | — |
+| `tongueOut` | **0.00%** (target exists, no geometry) | — |
+| `viseme_aa` | *(synthesised)* | 5.98% |
+| `viseme_O` | *(synthesised)* | 7.54% |
+| `viseme_E` / `viseme_I` | *(synthesised)* | 4.00% |
+| `viseme_PP` (lips closed) | *(synthesised)* | 2.08% |
+
+The scan's open-close axis is **3–4× stronger than every shape that distinguishes one
+sound from another**. It is a hinge with detail work too faint to read, so whatever the
+analyser decides, the face mostly just opens and closes. It is also solved-from-capture,
+which is why the subtle shapes came out subtle — and why `tongueOut` is an empty target.
+
+The other three ship a **complete pose per sound**, authored by a person. `viseme_O` is not
+"jawOpen plus some funnel"; it *is* the O mouth. That is the difference, and it is the part
+of this problem that buying a better asset actually fixes.
+
+**What a better model does not fix:** which sound the analyser thinks it heard. Energy-band
+analysis cannot tell a P from a B, and there are no phoneme timings in the Realtime API. See
+question 1 in [FINDINGS.md](FINDINGS.md).
+
+## ⚠️ Licences (read before shipping anything)
+
+**None of the four is cleared for a commercial product except MPFB.**
+
+- **Ready Player Me / `brunette.glb`** — CC BY-NC 4.0 per the TalkingHead repository that
+  ships it. Non-commercial. Fine for this spike, not for a paid training product. RPM shut
+  down its public creator and API on 31 January 2026, so you cannot mint new ones either.
+- **VRoid** — permissive but not CC0; check the specific model's terms. Generating your own
+  character in VRoid Studio puts you on much firmer ground than reusing someone else's.
+- **MPFB / MakeHuman** — CC0 / CC-BY. **The one you can actually ship.**
+- **Face Cap scan** — unresolved, as below.
+
+### The Face Cap scan specifically
 
 The three.js repository is MIT-licensed, and this file ships inside it, but MIT covers
 the *library source*; bundled example assets frequently carry their own terms. I could
@@ -89,3 +123,69 @@ needed, and both are load-bearing:
 - **A rigged neck/jaw**, so head turns and jaw motion are skeletal rather than a rotated
   group plus morph targets.
 - **Character variety.** One face cannot carry three scenarios, let alone a product.
+
+---
+
+# Where to get better models
+
+Ordered by how useful they are to *this* product, with the licence question front and centre
+— because the technical fit was never the hard part.
+
+### 1. Microsoft RocketBox — **MIT, 115 avatars** — the production answer
+<https://github.com/microsoft/Microsoft-Rocketbox>
+
+Released under MIT, which means you can actually ship it. 115 rigged, diverse, professionally
+made adult avatars, and they include visemes. Not yet tested in this spike — they ship as FBX,
+so they need an FBX → GLB conversion pass before they drop into the loader here. **This is the
+first thing to try next.**
+
+### 2. MPFB / MakeHuman — **CC0 / CC-BY** — already working here
+<https://github.com/makehumancommunity/mpfb2> · shipped as `mpfb-cc0.glb`
+
+A Blender extension that generates humans from CC0/CC-BY assets, with a documented ARKit +
+Oculus viseme setup. Free, commercially usable, and infinitely customisable — you author the
+character rather than picking one. Cost: it is the heaviest model here (83.7k triangles, 3 MB)
+and needs decimation for the low tier.
+
+### 3. VRoid Studio — generate your own stylised character
+<https://vroid.com/en/studio> · sample shipped as `vroid-anime.glb`
+
+Free character creator, anime styling, exports VRM (which is glTF underneath and loads
+directly). The mouth shapes are enormous and extremely readable — exactly the exaggeration
+trick traditional animation uses. Only five vowels natively, but this repo's alias layer maps
+them onto the canonical viseme names, and a community project retrofits the full ARKit 52
+("Perfect Sync"): <https://github.com/hinzka/52blendshapes-for-VRoid-face> (no licence stated
+— treat as reference, not as an asset to ship). Generating your own character in VRoid Studio
+is the cleanest route to a *branded* character on a small budget.
+
+### 4. Transfer blendshapes onto any character you already like
+<https://github.com/digitalp/arkit-blendshape-tool> · and TalkingHead's
+[`build-visemes-from-arkit.py`](https://github.com/met4citizen/TalkingHead/blob/main/blender/build-visemes-from-arkit.py)
+
+These transfer the 52 ARKit shapes and 15 Oculus visemes from a reference GLB onto a target
+GLB that lacks them. **This is the one that matters if you want your own brand character**:
+commission or buy any model you like, then graft the blendshape set on. It also means the
+choice of character stops being constrained by whose model happens to have visemes.
+
+### 5. Commercial, if there is budget
+- **Reallusion Character Creator 4** — full ARKit + viseme sets, production quality, paid.
+- **Avaturn** (<https://avaturn.me>) — photo → avatar, free for non-commercial, commercial on request.
+- **Avatar SDK** (<https://avatarsdk.com>) — photo → avatar as a paid service.
+
+### Not worth pursuing
+- **Ready Player Me** — public avatar creator and developer APIs shut down 31 January 2026.
+  The model here predates that. Do not build on it.
+- **Mixamo** — body rigs and animation only, no facial blendshapes.
+- **Sketchfab / generic marketplaces** — most "avatar" models have no facial morph targets at
+  all. Filter for ARKit/blendshapes explicitly or you will waste an afternoon.
+
+### What to check before adopting any model
+
+1. Does it have **15 Oculus visemes** (`viseme_aa` …) or at least the five vowels? Without
+   them you are back to synthesising mouths from ARKit parts, which is what made the scan
+   read as a hinge.
+2. **Measure the amplitudes**, do not trust the target list — `tongueOut` existed on the scan
+   and moved nothing. The script used for the tables above is worth keeping.
+3. Is the licence usable **commercially**? This eliminated three of the four models here.
+4. Triangle and texture budget for the low tier — MPFB needs decimating at 83.7k triangles.
+5. Load it and look at it. Two of these needed loader fixes before they rendered correctly.
