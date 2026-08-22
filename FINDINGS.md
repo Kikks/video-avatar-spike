@@ -81,6 +81,56 @@ source* and judge by eye.
 This does not make it phoneme-accurate — nothing can, without timings. It makes the mouth
 *move like a mouth* instead of holding one pose for three quarters of every sentence.
 
+### Update 2: the transcript fixes what the acoustics cannot
+
+The API gives no phoneme timings, but it does stream the character's words
+(`response.output_audio_transcript.delta`). The two failure modes turn out to be exactly
+complementary: **spectral analysis gets timing right and identity wrong; text is perfect on
+identity and carries no timing at all.** So `lib/textVisemes.ts` converts the text to an
+expected shape sequence by rule, and the driver advances through it on energy onsets — one
+onset, one syllable. Timing stays with the audio, identity comes from the text, and drift is
+corrected against elapsed speaking time (an accumulating offset means showing the *wrong
+syllable's* mouth, which is an identity error again).
+
+Measured on a 40-second OpenAI TTS clip written to walk every mouth shape:
+
+| | classifier | vowel blend | **transcript** |
+|---|---|---|---|
+| Top shape share | 43.0% `E` | 33.8% `aa` | **26.2% `E`** |
+| Distinct shapes used | 9 | 5 | **14** |
+| Bilabial (`PP`) share | 14.5% | **0.0%** | 6.0% |
+| Text/audio alignment | – | – | 62% / 59% |
+
+**Distribution is the weaker half of the argument; placement is the real test.** Bucketed
+into two-second windows across the clip:
+
+- The **vowel blend fires `PP` at exactly 0.000 in every single bucket** — the lips never
+  meet anywhere in the clip, including during the words *"pressing both lips firmly
+  together"*.
+- **Transcript mode peaks `PP` at 0.128 and 0.125 in the 8–12 s window**, which is precisely
+  where *"Peter picked a peck of pickled peppers"* falls, and peaks sibilance where *"She
+  sells seashells"* falls.
+- The classifier's *higher* raw `PP` count (14.5%) is spread evenly across the clip and
+  unrelated to where the bilabials actually are. It is firing often, not correctly.
+
+Verified live as well: transcript deltas fill the cursor (47 units pending two seconds in)
+and it consumes them in step with detected syllables, resting at silence when the character
+stops. It is now the default mode, and falls back to the acoustic blend automatically
+whenever the transcript is unavailable or has run dry.
+
+Caveats worth stating: grapheme-to-viseme by rule is wrong about *though* and *colonel*, the
+syllable clock assumes ~4 syllables/second, and none of this makes the result
+phoneme-accurate. It gets the two cues a viewer most readily notices — lips meeting on
+p/b/m, rounding on oo/oh — from the one source that actually knows about them.
+
+### A note on test material
+
+The original macOS `say` clips were too flat to judge lip sync by: no pitch variation, no
+natural rhythm, and the mouth looked worse than it was. Five OpenAI TTS clips (31–40 s,
+different voices and emotional registers) replaced them, including one written purely as a
+phonetic calibration reference. All are switchable in the debug panel, and each carries its
+script so transcript mode can be exercised offline. The `say` clips are kept for comparison.
+
 The important part: **it degrades gracefully.** It never does the thing that destroys the
 illusion outright — flapping out of time with the voice, or moving during silence. The worst
 case is "mouth moving roughly in time with speech", which is roughly where 2D talking-head
